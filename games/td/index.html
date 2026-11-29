@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<base href="/games/balls2/">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Color Tower Defense</title>
@@ -906,6 +907,34 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       };
   }
 
+  // One spike of the Thornback: erupts at (x, y) after a short delay, damages everything in a small circle once, then fades.
+  function makeSpike(x, y, ang, hue, damage, radius, delay) {
+      return {
+          x, y, ang, hue, damage, radius, delay, life: 0, hit: false, dead: false,
+          step({ dt, self, world }) {
+              self.life += dt;
+              if (!self.hit && self.life >= self.delay) {
+                  self.hit = true;
+                  for (const e of world.enemiesInRange(self.x, self.y, self.radius)) world.damage(e, self.damage, self.hue);
+                  world.burst(self.x, self.y, self.hue, 8, 170);
+              }
+              if (self.life >= self.delay + 0.4) self.dead = true;
+          },
+          draw(g, self) {
+              if (!self.hit) return;
+              const k = (self.life - self.delay) / 0.4, up = Math.min(1, k / 0.25), fade = 1 - Math.max(0, (k - 0.25) / 0.75);
+              g.globalAlpha = fade;
+              g.fillStyle = hsl(self.hue, 0.3); g.beginPath(); g.arc(0, 0, self.radius * (0.4 + 0.6 * up), 0, Math.PI * 2); g.fill();   // the area it hurt
+              glow(g, hsl(self.hue), 12); g.strokeStyle = hsl(self.hue, 1, 70); g.lineWidth = 2; g.stroke();
+              g.rotate(self.ang);
+              const L = self.radius * 1.5 * up;                                  // the spike itself, bursting out of the ground
+              g.fillStyle = hsl(self.hue, 1, 78);
+              g.beginPath(); g.moveTo(L, 0); g.lineTo(-L * 0.3, -L * 0.32); g.lineTo(-L * 0.3, L * 0.32); g.closePath(); g.fill();
+              g.fillStyle = "#fff"; g.beginPath(); g.moveTo(L * 0.8, 0); g.lineTo(0, -L * 0.1); g.lineTo(0, L * 0.1); g.closePath(); g.fill();
+          },
+      };
+  }
+
   const SIPHON_PAYOUT = { min: 2, max: 4, value: 5 };                      // coins per full gauge, gold per coin
 
   const TOWERS = [
@@ -1635,6 +1664,164 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
                   g.fillStyle = `rgba(255,255,255,${fl / 0.14})`;
                   g.beginPath(); g.arc(Math.cos(aim) * 21, Math.sin(aim) * 21, 7, 0, Math.PI * 2); g.fill();
               }
+          },
+      },
+
+      /* ---- Yellow tier 3: Devourer ------------------------------------ */
+      {
+          id: "devourer",
+          tier: 3,                                                          // respawn speed class: higher tiers respawn faster
+          name: "Yellow Devourer",
+          cost: 2000,
+          hue: 55,                                                         // fixed yellow (PALETTE.yellow)
+          desc: "Yellow specialist, tier 3. Shoots a grabbing arm at the enemy furthest along the path. The grabbed enemy dies at once (you get its reward and drops), but the tower reels it in and slowly chews it, and cannot grab again until it has finished. The meal takes (enemy health - the damage it deals when it grabs) / chew rate seconds, never less than the minimum reload: weak enemies are swallowed fast, tough ones take long.",
+          baseStats: { range: 4, damage: 100, chew: 25, reload: 1.2 },     // range in cells; damage = what it deals to the grabbed enemy (colour rule applies); chew = enemy HP chewed per second; reload = shortest possible reload (s)
+          info: { Reload: "(enemy HP - damage) / chew" },
+          status: (t) => t.hold ? `chewing ${Math.round(100 * (t.hold.chewT / t.hold.chewDur))}%` : t.arm ? "grabbing" : "ready",
+          step({ dt, self, world }) {
+              const s = self.def.baseStats;
+              self.age = (self.age ?? 0) + dt;
+              self.flash = Math.max(0, (self.flash ?? 0) - dt);
+              if (self.hold) {                                             // chewing: the meal shrinks, nothing else happens until it is gone
+                  const h = self.hold;
+                  h.chewT += dt; h.dist += dt * 25;
+                  h.hp = Math.max(0, h.startHp * (1 - h.chewT / h.chewDur));
+                  if (Math.random() < dt * 6) world.spark(self.x, self.y + 6, self.hue, { speed: 45, max: 0.35, size: 2 });
+                  if (h.chewT >= h.chewDur) {
+                      self.hold = null; self.flash = 0.25;
+                      world.ring(self.x, self.y, self.hue, 36, 0.4, 3); world.burst(self.x, self.y, self.hue, 10, 150);
+                  }
+                  if (!self.arm) return;
+              }
+              const a = self.arm;
+              if (a) {
+                  const tx = a.phase === "out" && a.target && !a.target.dead ? a.target.x : a.phase === "out" ? null : self.x;
+                  if (a.phase === "out" && tx == null) a.phase = "in";      // the target died on the way: reel the empty arm back in
+                  if (a.phase === "out") {
+                      const t = a.target, dx = t.x - a.x, dy = t.y - a.y, d = Math.hypot(dx, dy), mv = 900 * dt;
+                      self.aim = Math.atan2(t.y - self.y, t.x - self.x);
+                      if (d <= mv + 7) {                                     // gotcha: it dies now, the tower keeps a copy to chew on
+                          const mult = colorMultiplier(self.hue, world.enemyHue(t)), remain = Math.max(0, t.hp - s.damage * mult);
+                          a.snap = { def: t.def, wave: t.wave, hue: t.hue, viewHue: world.enemyHue(t), age: 1, dist: t.dist, flash: 0, tags: {},
+                                     hp: remain, startHp: remain, maxHp: t.maxHp, chewT: 0, chewDur: Math.max(s.reload, remain / s.chew) };
+                          a.x = t.x; a.y = t.y; a.phase = "in";
+                          world.damage(t, 1e12, self.hue, { ignoreColor: true, silent: true });
+                          world.ring(a.x, a.y, self.hue, 26, 0.3, 3); world.burst(a.x, a.y, self.hue, 8, 140);
+                          self.flash = 0.2;
+                      } else { a.x += (dx / d) * mv; a.y += (dy / d) * mv; }
+                  } else {
+                      const dx = self.x - a.x, dy = self.y - a.y, d = Math.hypot(dx, dy), mv = (a.snap ? 600 : 1100) * dt;
+                      if (d <= mv + 4) {
+                          if (a.snap) { self.hold = a.snap; world.ring(self.x, self.y, self.hue, 30, 0.3, 3); }
+                          self.arm = null;
+                      } else { a.x += (dx / d) * mv; a.y += (dy / d) * mv; }
+                  }
+                  return;
+              }
+              if (self.hold) return;
+              const t = world.pickTarget(self.x, self.y, self.range, "first");
+              if (!t) return;
+              self.aim = Math.atan2(t.y - self.y, t.x - self.x);
+              self.arm = { phase: "out", target: t, x: self.x, y: self.y, snap: null };
+          },
+          draw(tower, g) {
+              const c = hsl(tower.hue), age = tower.age ?? 0, h = tower.hold, a = tower.arm, fl = tower.flash ?? 0;
+              if (a) {                                                     // the grabbing arm: a segmented chain ending in a claw
+                  const cx = a.x - tower.x, cy = a.y - tower.y, ang = Math.atan2(cy, cx), len = Math.hypot(cx, cy);
+                  g.save(); glow(g, c, 10);
+                  g.strokeStyle = hsl(tower.hue, 1, 70); g.lineWidth = 3; g.lineCap = "round";
+                  g.beginPath(); g.moveTo(0, 0); g.lineTo(cx, cy); g.stroke();
+                  g.strokeStyle = "#04050c"; g.lineWidth = 1.4; g.setLineDash([2, 6]); g.beginPath(); g.moveTo(0, 0); g.lineTo(cx, cy); g.stroke(); g.setLineDash([]);
+                  if (a.snap && len > 8) {                                 // the victim, shrinking as it is reeled in
+                      g.save(); g.translate(cx, cy); g.scale(0.5 + 0.3 * Math.min(1, len / 60), 0.5 + 0.3 * Math.min(1, len / 60)); a.snap.def.draw(a.snap, g); g.restore();
+                  }
+                  g.translate(cx, cy); g.rotate(ang);
+                  const open = a.snap ? 0.25 : 0.7;                        // claw: open while reaching, shut once it has something
+                  g.strokeStyle = hsl(tower.hue, 1, 80); g.lineWidth = 2.6; g.lineJoin = "round";
+                  for (const sg of [-1, 1]) {
+                      g.beginPath(); g.moveTo(-2, sg * 2); g.quadraticCurveTo(7, sg * (6 + open * 8), 12, sg * (open * 10)); g.lineTo(9, sg * (open * 10 - sg * 1)); g.stroke();
+                  }
+                  g.restore();
+              }
+              glow(g, c, 14);
+              g.fillStyle = "#04050c";
+              bodyPath(g, "diamond", 19); g.fill();                            // yellow = square turned 45deg
+              g.strokeStyle = c; g.lineWidth = 2; g.stroke();
+              if (h) {                                                     // the meal, drawn under the core and shrinking as it is eaten
+                  const k = h.chewT / h.chewDur, sc = 0.62 - 0.3 * k;
+                  g.save(); g.shadowBlur = 0; g.translate(0, 5); g.scale(sc, sc); g.globalAlpha = 0.95; h.def.draw(h, g); g.restore();
+              }
+              // jaws: two jagged lines running diagonally through the diamond; they snap shut and open while chewing, rest half open
+              const chew = h ? Math.abs(Math.sin(age * 7)) : 0.55 + 0.2 * Math.sin(age * 2);
+              const gap = 1.5 + 4.5 * chew;
+              g.save(); g.shadowBlur = 0; g.rotate(-Math.PI / 4);
+              g.strokeStyle = hsl(tower.hue, 1, fl > 0 ? 92 : 72); g.lineWidth = 1.8; g.lineJoin = "miter"; g.lineCap = "round";
+              for (const sg of [-1, 1]) {
+                  g.beginPath();
+                  for (let i = 0; i <= 8; i++) {
+                      const x = -12 + i * 3, y = sg * (gap + (i % 2 ? 0 : 3.2));   // teeth point toward the other jaw
+                      i ? g.lineTo(x, y) : g.moveTo(x, y);
+                  }
+                  g.stroke();
+              }
+              g.restore();
+              if (fl > 0) { g.fillStyle = `rgba(255,255,255,${fl / 0.25 * 0.6})`; g.beginPath(); g.arc(0, 0, 11, 0, Math.PI * 2); g.fill(); }
+          },
+      },
+
+      /* ---- Green tier 3: Thornback ------------------------------------ */
+      {
+          id: "thornback",
+          tier: 3,                                                          // respawn speed class: higher tiers respawn faster
+          name: "Green Thornback",
+          cost: 3000,
+          hue: 130,                                                        // fixed green (PALETTE.green)
+          desc: "Green brawler, tier 3. Only reaches the squares around it, but when an enemy is in reach it hurls three area spikes in a row in that direction, one after another. Very high damage, slow to fire. Hold the line with it next to the path. When it is destroyed it heals the nexus for 1.",
+          baseStats: { range: 1.3, rate: 0.75, damage: 120, radius: 0.55 },  // range & radius in cells (range = just the adjacent squares), rate in volleys/s; damage is per spike, 3 spikes per volley
+          info: { Spikes: "3 per volley", "On destruction": "heals the nexus by 1" },
+          onDeath() {
+              world.nexusHp = Math.min(NEXUS_HP, world.nexusHp + 1);
+              world.ring(gatePt.x, gatePt.y, 130, 44, 0.6, 3); world.burst(gatePt.x, gatePt.y, 130, 10, 140);
+              world.text(gatePt.x, gatePt.y - 22, "+1", { color: hsl(130, 1, 70), size: 16 });
+          },
+          step({ dt, self, world }) {
+              const s = self.def.baseStats;
+              self.cd = (self.cd ?? 0) - dt;
+              self.age = (self.age ?? 0) + dt;
+              self.flash = Math.max(0, (self.flash ?? 0) - dt);
+              const t = world.pickTarget(self.x, self.y, self.range, "first");
+              if (!t) return;
+              self.aim = Math.atan2(t.y - self.y, t.x - self.x);
+              if (self.cd > 0) return;
+              self.cd = 1 / s.rate; self.flash = 0.25;
+              const cos = Math.cos(self.aim), sin = Math.sin(self.aim);
+              [0.55, 0.95, 1.35].forEach((d, i) =>                        // three spikes marching outward along the line
+                  world.spawn(makeSpike(self.x + cos * d * world.cell, self.y + sin * d * world.cell, self.aim, self.hue, s.damage, s.radius * world.cell, i * 0.1)));
+              world.ring(self.x, self.y, self.hue, 34, 0.3, 3);
+          },
+          draw(tower, g) {
+              const c = hsl(tower.hue), aim = tower.aim ?? -Math.PI / 4, fl = tower.flash ?? 0, age = tower.age ?? 0;
+              glow(g, c, 14);
+              g.fillStyle = "#04050c";
+              bodyPath(g, "hexagon", 19); g.fill();                            // green = hexagon
+              g.strokeStyle = c; g.lineWidth = 2; g.stroke();
+              g.save(); g.shadowBlur = 0;
+              g.strokeStyle = hsl(tower.hue, 0.4); g.lineWidth = 1; bodyPath(g, "hexagon", 14); g.stroke();      // inner frame
+              g.restore();
+              g.save(); g.rotate(aim);                                      // three thorns fanning out toward the target, the middle one longest
+              const out = fl > 0 ? 4 : 0;
+              g.fillStyle = hsl(tower.hue, 1, 62); g.shadowBlur = 0;
+              for (const [da, L] of [[-0.62, 24], [0, 29], [0.62, 24]]) {
+                  g.save(); g.rotate(da);
+                  g.beginPath(); g.moveTo(L + out, 0); g.lineTo(9, -4.6); g.lineTo(9, 4.6); g.closePath(); g.fill();
+                  g.fillStyle = hsl(tower.hue, 1, 88); g.beginPath(); g.moveTo(L + out - 1, 0); g.lineTo(L * 0.55, -0.9); g.lineTo(L * 0.55, 0.9); g.closePath(); g.fill();
+                  g.fillStyle = hsl(tower.hue, 1, 62);
+                  g.restore();
+              }
+              g.restore();
+              g.fillStyle = "#04050c"; g.strokeStyle = hsl(tower.hue, 1, 80); g.lineWidth = 1.4;   // a small seedpod under the core: this one gives back
+              bodyPath(g, "hexagon", 8.5); g.fill(); g.stroke();
+              if (fl > 0) { g.fillStyle = `rgba(255,255,255,${fl / 0.25 * 0.5})`; g.beginPath(); g.arc(0, 0, 11, 0, Math.PI * 2); g.fill(); }
           },
       },
 
@@ -2839,7 +3026,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
 const CELL = 40;
 let COLS = 20, ROWS = 12, W = COLS * CELL, H = ROWS * CELL;   // level size in cells / px: set by buildMap() from the current map
 const DT = 1 / 60;                       // fixed timestep
-const START_GOLD = 975, NEXUS_HP = 100, SELL_REFUND = 0.7;
+const START_GOLD = 75, NEXUS_HP = 100, SELL_REFUND = 0.7;
 const ATTACK_TILES = 3;                                          // an enemy attacks every this many tiles travelled (at a tile centre), starting at a random phase
 const RESPAWN_TIME = { 1: 10, 2: 7, 3: 4 };                      // seconds a destroyed tower takes to respawn, by tier (higher tiers are faster); a wave ending cuts it short
 const NEXUS_HIT = 1;                                             // nexus HP lost per enemy that reaches the gate, whatever the enemy or wave
@@ -3085,6 +3272,7 @@ function damageTower(tw, dmg) {
   world.burst(tw.x, tw.y, 350, 8, 140);
   if (tw.hp > 0) return;
   tw.hp = 0; tw.state = "dead";
+  if (tw.def.onDeath) tw.def.onDeath(tw);                                 // towers with a death effect (the Green Thornback heals the nexus)
   for (const k of ["firing", "cool", "flash", "focus", "reload", "cd", "charge"]) if (k in tw) tw[k] = 0;      // drop whatever it was in the middle of
   for (const k of ["beam", "focusOn", "sight", "links"]) if (k in tw) tw[k] = null;
   world.burst(tw.x, tw.y, tw.hue, 22, 220);
@@ -3188,8 +3376,10 @@ const world = {
       enemy.dead = true;
       const reward = enemy.def.getReward(enemy.wave);
       world.gold += reward;
-      world.burst(enemy.x, enemy.y, enemy.hue, 16, 190);               // death animation
-      world.ring(enemy.x, enemy.y, enemy.hue, 30, 0.4, 3);
+      if (!opts.silent) {                                              // (silent: the tower that grabbed it plays its own animation)
+        world.burst(enemy.x, enemy.y, enemy.hue, 16, 190);             // death animation
+        world.ring(enemy.x, enemy.y, enemy.hue, 30, 0.4, 3);
+      }
       world.text(enemy.x, enemy.y - 12, `+${reward}`, { color: "#ffe066", size: 13 });
       dropForLast(enemy);                                              // the last enemy of its wave leaves an item behind
     }
@@ -3351,7 +3541,7 @@ function removeSlot(tw, it) {                                      // take a slo
 }
 // Stats = base x permanent (docked) multiplier x (1 + 10% per slotted booster of that kind). The tower gets its own copy of its definition
 // (prototype = the shop definition) with scaled baseStats, so every tower's step/draw keeps reading self.def.baseStats unchanged.
-const DMG_KEYS = ["damage", "dps", "burn", "drain"], SPEED_MUL = ["rate"], SPEED_DIV = ["recharge", "reload", "focus", "focusTime"], SPEED_FALLBACK = ["dps", "drain"];
+const DMG_KEYS = ["damage", "dps", "burn", "drain"], SPEED_MUL = ["rate", "chew"], SPEED_DIV = ["recharge", "reload", "focus", "focusTime"], SPEED_FALLBACK = ["dps", "drain"];
 function applyStats(tw) {
   const n = { damage: 0, speed: 0, range: 0, defense: 0 };
   let crystal = null;
@@ -3982,7 +4172,8 @@ style.textContent = `
   .hit{animation:hit .5s ease-out}
   @keyframes slide{0%{opacity:0;transform:translateY(-10px)}100%{opacity:1;transform:none}}
   .slide{animation:slide .35s ease-out}
-  @keyframes hpShine{0%{background-position:160% 0}100%{background-position:-60% 0}}
+  @keyframes hpFlow{0%{background-position:0 0}100%{background-position:-220% 0}}
+  @keyframes hpEdge{0%,100%{opacity:.55;transform:scaleX(.8)}50%{opacity:1;transform:scaleX(1.5)}}
 `;
 document.head.append(style);
 
@@ -4071,13 +4262,17 @@ const itemsTip = (anchor) => ({ anchor, side: "right", key: () => "items-" + (G.
 const hud = el("div", "", "", "topbar");
 const tl = el("div", "", "", "tl"), tm = el("div", "", "", "tm"), tr = el("div", "", "", "tr");
 const hpBox = el("div", "display:flex;align-items:center;gap:8px;");
-const hpBar = el("div", "position:relative;width:clamp(90px,14vw,200px);height:16px;border:1px solid #1f3a6e;border-radius:8px;overflow:hidden;background:#03050c;transition:border-color .25s,box-shadow .25s;");
+const hpBar = el("div", "position:relative;width:clamp(90px,14vw,200px);height:16px;border:1px solid var(--c,#39ff88);border-radius:9px;background:#03050c;box-shadow:0 0 8px var(--c),inset 0 0 6px color-mix(in srgb,var(--c) 40%,transparent);transition:border-color .3s;");
 ui.hpBar = hpBar;
-ui.hpFill = el("div", "height:100%;width:100%;border-radius:7px;transition:width .25s,background .25s,box-shadow .25s;");
-const hpShine = el("div", "position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 35%,rgba(255,255,255,.55) 50%,transparent 65%);background-size:220% 100%;mix-blend-mode:overlay;animation:hpShine 2.4s linear infinite;");
-const hpTicks = el("div", "position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(90deg,transparent 0 9px,rgba(3,5,12,.7) 9px 10px);");
-const hpGloss = el("div", "position:absolute;left:0;right:0;top:0;height:45%;pointer-events:none;background:linear-gradient(180deg,rgba(255,255,255,.35),transparent);");
-hpBar.append(ui.hpFill, hpShine, hpGloss, hpTicks);
+const hpTrack = el("div", "position:absolute;inset:0;border-radius:8px;overflow:hidden;");
+ui.hpGhost = el("div", "position:absolute;left:0;top:0;bottom:0;width:100%;background:linear-gradient(90deg,rgba(255,255,255,.15),rgba(255,255,255,.55));transition:width .9s cubic-bezier(.2,.7,.2,1) .25s;");   // the part just lost, draining away behind the bar
+ui.hpFill = el("div", "position:absolute;left:0;top:0;bottom:0;width:100%;transition:width .25s;");
+ui.hpFlow = el("div", "position:absolute;inset:0;background-size:220% 100%;animation:hpFlow 2.6s linear infinite;");                 // smooth colour wave flowing through the bar
+ui.hpEdge = el("div", "position:absolute;right:-1px;top:-2px;bottom:-2px;width:9px;border-radius:50%;background:radial-gradient(closest-side,#fff,rgba(255,255,255,.55) 45%,transparent);animation:hpEdge 1.1s ease-in-out infinite;");   // glowing tip
+const hpGloss = el("div", "position:absolute;left:3px;right:3px;top:1px;height:35%;border-radius:6px;pointer-events:none;background:linear-gradient(180deg,rgba(255,255,255,.4),transparent);");
+ui.hpFill.append(ui.hpFlow, ui.hpEdge);
+hpTrack.append(ui.hpGhost, ui.hpFill, hpGloss);
+hpBar.append(hpTrack);
 ui.hpText = el("span", "font-weight:800;width:34px;font-variant-numeric:tabular-nums;transition:color .25s,text-shadow .25s;", "", "");
 hpBox.append(hpBar, ui.hpText);
 ui.gold = el("span", "font-weight:700;font-size:16px;color:#ffe066;text-shadow:0 0 10px rgba(255,224,102,.7);display:inline-block;");
@@ -4103,8 +4298,9 @@ function waveBox(label, extra) {
   const cg = cv.getContext("2d"); cg.dpr = dpr;
   row.append(cnt, el("span", "color:#7f8fb5;", "×"), cv);
   if (extra) row.append(extra);
-  root.append(row);
-  return { root, cnt, cg, spec: null, init: false };
+  const hpTot = el("div", "font-size:10px;color:#7f8fb5;text-align:center;font-variant-numeric:tabular-nums;line-height:1;margin-top:1px;", "");   // total enemy health of this wave
+  root.append(row, hpTot);
+  return { root, cnt, cg, hpTot, spec: null, init: false };
 }
 ui.wcMult = el("span", "font-size:14px;font-weight:700;display:inline-block;margin-left:2px;");   // matchup vs the selected tower/shard
 ui.wcMultSub = el("span");                                                                          // text of the matchup (shown in the tooltip)
@@ -4260,7 +4456,7 @@ resizeView();
 
 let lastGold = START_GOLD, lastHp = NEXUS_HP, lastWaveNum = 0, lastItemVer = -1, lastItemCount = 0;
 
-function syncBox(box, spec) {                                         // spec = { count, hue, enemyType, wave } or null
+function syncBox(box, spec, current) {                                         // spec = { count, hue, enemyType, wave } or null
   if (!box.init || box.spec !== spec) {
     box.init = true; box.spec = spec;
     box.cnt.textContent = spec ? spec.count : "—";
@@ -4268,6 +4464,13 @@ function syncBox(box, spec) {                                         // spec = 
     box.root.style.boxShadow = spec ? `0 0 16px ${hsl(spec.hue, 0.45)}, inset 0 0 18px ${hsl(spec.hue, 0.08)}` : "";
     if (spec) popEl(box.root, "slide");
   }
+  let total = null;                                                   // current wave: health left on the field + still to spawn; next wave: its full health
+  if (spec) {
+    const hpEach = enemyDef(spec.enemyType).getHP(spec.wave);
+    total = current ? world.enemies.reduce((a, e) => (e.wave === spec.wave && !e.dead ? a + Math.max(0, e.hp) : a), 0) + (G.spawn && G.spawn.spec === spec ? G.spawn.left * hpEach : 0) : spec.count * hpEach;
+  }
+  const txt = total == null ? "" : `${Math.ceil(total).toLocaleString("en")} HP`;
+  if (box.hpTot.textContent !== txt) box.hpTot.textContent = txt;
   const cg = box.cg;
   cg.setTransform(dpr, 0, 0, dpr, 0, 0); cg.clearRect(0, 0, 40, 40);
   if (!spec) return;
@@ -4281,13 +4484,12 @@ function syncBox(box, spec) {                                         // spec = 
 
 function updateUI() {
   const hp = Math.max(0, Math.ceil(world.nexusHp)), frac = hp / NEXUS_HP;
-  ui.hpFill.style.width = `${frac * 100}%`;
-  const hh = frac * 120;
-  ui.hpFill.style.background = `linear-gradient(90deg,hsl(${hh},100%,42%),hsl(${hh},100%,60%))`;
-  ui.hpFill.style.boxShadow = `0 0 12px hsl(${hh},100%,55%), 0 0 24px hsla(${hh},100%,55%,.55)`;
-  ui.hpBar.style.borderColor = `hsl(${hh},100%,55%)`;
-  ui.hpBar.style.boxShadow = `0 0 10px hsla(${hh},100%,55%,.6), inset 0 0 8px hsla(${hh},100%,55%,.25)`;
-  ui.hpText.style.color = `hsl(${hh},100%,68%)`; ui.hpText.style.textShadow = `0 0 8px hsl(${hh},100%,55%)`;
+  const hh = frac * 120, c1 = `hsl(${hh},100%,40%)`, c2 = `hsl(${hh},100%,62%)`, col = `hsl(${hh},100%,55%)`;
+  ui.hpFill.style.width = `${frac * 100}%`; ui.hpGhost.style.width = `${frac * 100}%`;
+  ui.hpFlow.style.background = `linear-gradient(90deg,${c1},${c2},${c1},${c2},${c1})`; ui.hpFlow.style.backgroundSize = "220% 100%";
+  ui.hpFill.style.filter = `drop-shadow(0 0 5px ${col})`;
+  ui.hpBar.style.setProperty("--c", col);
+  ui.hpText.style.color = `hsl(${hh},100%,68%)`; ui.hpText.style.textShadow = `0 0 8px ${col}`;
   ui.hpText.textContent = hp;
   if (hp < lastHp) popEl(hpBox, "hit");
   lastHp = hp;
@@ -4354,7 +4556,7 @@ function updateUI() {
     ui.sell.style.display = "block";
     ui.sell.textContent = `Sell (+${Math.round(t.cost * SELL_REFUND)}g)`;
   } else {
-    ui.sel.textContent = G.placing ? `Placing ${G.placing.name}${G.placing.hue == null ? " (white)" : ""}. Right-click or Esc to cancel.` : "";
+    ui.sel.textContent = "";
     ui.sell.style.display = "none";
   }
   const slotKey = t && !G.moving ? `${t.uid}:${t.slots.map((x) => x.id).join(",")}` : "";      // slot row: one box per slot, click a filled one to take the item out
@@ -4376,11 +4578,11 @@ function updateUI() {
     }
   }
   ui.slotRow.style.display = slotKey ? "flex" : "none";
-  ui.selPanel.style.display = t || G.placing || G.moving ? "block" : "none";
+  ui.selPanel.style.display = t || G.moving ? "block" : "none";          // (nothing is shown while just placing a tower)
 
   // wave boxes: the wave in play (or last played) and the next one
   const sp = G.nextSpec;
-  syncBox(ui.boxNow, G.spawn ? G.spawn.spec : null);
+  syncBox(ui.boxNow, G.spawn ? G.spawn.spec : null, true);
   syncBox(ui.boxNext, sp);
   const hueName = colorName;
   const bestSocket = (tw) => {                               // multi-socket tower: report its best socket vs the next wave
