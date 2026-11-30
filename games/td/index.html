@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<base href="/games/td/">>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title></title>
@@ -4731,8 +4732,9 @@ function updateUI() {
   setText(ui.start, `${ord(G.wave + 1)} WAVE`);
   ui.start.disabled = G.over || busy || G.offers.length > 0;
   ui.start.classList.toggle("ready", !ui.start.disabled);
+  const hues = loadoutHues();
   for (const { def, b } of ui.towerBtns) {
-    b.style.display = loadoutHues().includes(def.hue) ? "" : "none";  // only the towers of the sets picked on the main menu
+    b.style.display = hues.includes(def.hue) ? "" : "none";            // only the towers of the sets picked on the main menu (and unlocked)
     b.classList.toggle("poor", world.gold < def.cost);                 // can't afford it yet: greyed out (still hoverable for its stats)
     b.style.borderColor = G.placing === def ? "#fff" : "#1f3a6e";
     b.style.boxShadow = G.placing === def ? "0 0 12px rgba(255,255,255,.6)" : "none";
@@ -5496,6 +5498,8 @@ style.textContent += `
   .cheat{display:flex;flex-direction:column;align-items:center;gap:6px;margin-bottom:4px}
   .cheat-in{box-sizing:border-box;width:min(280px,100%);padding:8px 12px;text-align:center;letter-spacing:.12em;text-transform:uppercase;font:inherit;color:#ffe066;background:#050810;border:1px solid #ff2bd6;border-radius:6px;outline:none;box-shadow:0 0 12px rgba(255,43,214,.35)}
   .cheat-in:focus{box-shadow:0 0 18px rgba(255,43,214,.7)}
+  .cheat-editor{display:inline-block;padding:8px 16px;text-decoration:none;text-align:center;letter-spacing:.08em;text-transform:uppercase;font-weight:700;font-size:13px;color:#ffe066;border-color:#ff2bd6}
+  .cheat-editor:hover{border-color:#ff2bd6;box-shadow:0 0 14px rgba(255,43,214,.6)}
   .cheat-msg{min-height:1.2em;font-size:12.5px;color:#9fb0d8;text-align:center}
   .menu-sets{display:flex;flex-direction:column;align-items:center;margin:2px 0 8px}
   .menu-colors{display:flex;justify-content:center;gap:10px}
@@ -5595,7 +5599,7 @@ function loadout() {                                         // the four set nam
   return (loadoutCache = [...DEFAULT_LOADOUT]);
 }
 function saveLoadout(a) { loadoutCache = a; try { localStorage.setItem(LOADOUT_KEY, JSON.stringify(a)); } catch (err) { /* storage unavailable: the pick lasts until the page closes */ } }
-function loadoutHues() { return loadout().map((n) => SET_HUE[n]); }       // the tower strip shows exactly the towers of these colours
+function loadoutHues() { return loadout().filter((n, i) => colorRunOpen(i)).map((n) => SET_HUE[n]); }   // the colours of the sets in the slots that are unlocked: the tower strip shows exactly these towers
 const swapPool = () => TOWER_SETS.filter((n) => setUnlocked(n) && !loadout().includes(n));
 const cap = (n) => n[0].toUpperCase() + n.slice(1);
 function setIcon(name) {                                     // the set's tier 1 tower, drawn like the tower strip does
@@ -5650,7 +5654,7 @@ function colorButtons() {
 /* ---- Secret code box ---------------------------------------------------------
  * Clicking the game name 10 times in a row, each click within TITLE_GAP ms of the last, opens a text box under it. Nothing a code
  * does is saved to storage (maps "beaten" by a code and the modifiers live in memory, and are gone after a reload), except RESET, which erases it all. */
-const TITLE_GAP = 500;
+const TITLE_GAP = 500, EDITOR_URL = "./editor.html";
 let cheatOpen = false, cheatMsg = "", titleClicks = 0, lastTitleClick = 0;
 const BEAT_CODES = { BLOOD: 0, FROST: 1, SPARK: 2, GRASS: 3, MAGIC: 4 };       // beats map 1 .. 5
 function runCheat(raw) {
@@ -5677,13 +5681,22 @@ function cheatBox() {
   inp.type = "text"; inp.placeholder = "code"; inp.autocomplete = "off"; inp.spellcheck = false; inp.setAttribute("autocapitalize", "off"); inp.setAttribute("aria-label", "Code");
   inp.onkeydown = (ev) => {
     ev.stopPropagation();
-    if (ev.key === "Enter") { cheatMsg = runCheat(inp.value); drawMenu(); menu?.querySelector(".cheat-in")?.focus(); }
+    if (ev.key === "Enter") { cheatMsg = runCheat(inp.value); msg.textContent = cheatMsg; inp.value = ""; refreshMenu(); }   // the box itself is left alone, so the phone keyboard stays up
     else if (ev.key === "Escape") { cheatOpen = false; cheatMsg = ""; drawMenu(); }
   };
-  box.append(inp, msg);
+  const editor = el("a", "", "Open editor", "nb cheat-editor");      // a link styled as a button
+  editor.href = EDITOR_URL;
+  box.append(inp, msg, editor);
   return box;
 }
+let menuParts = null, drawnMobile = null;                    // the pieces of the open menu, and which layout it was drawn for
+function refreshMenu() {                                     // redraw the buttons and the map list without touching the title or the code box
+  if (!menuParts || !menuParts.colors.isConnected) return drawMenu();
+  const c = colorButtons(); menuParts.colors.replaceWith(c); menuParts.colors = c;
+  menuParts.list.replaceChildren(...MAPS.map(menuRow));
+}
 function drawMenu() {
+  drawnMobile = mobileMQ.matches;
   const box = el("div", "", "", "menu-box"), list = el("div", "", "", "menu-list");
   list.append(...MAPS.map(menuRow));
   const title = el("h1", "", GAME_NAME, "menu-title");
@@ -5692,7 +5705,9 @@ function drawMenu() {
     titleClicks = now - lastTitleClick < TITLE_GAP ? titleClicks + 1 : 1; lastTitleClick = now;
     if (titleClicks >= 10 && !cheatOpen) { titleClicks = 0; cheatOpen = true; cheatMsg = ""; drawMenu(); menu?.querySelector(".cheat-in")?.focus(); }
   };
-  box.append(title, ...(cheatOpen ? [cheatBox()] : []), colorButtons(), list);
+  const colors = colorButtons();
+  box.append(title, ...(cheatOpen ? [cheatBox()] : []), colors, list);
+  menuParts = { box, colors, list };
   menu.replaceChildren(box);
 }
 function openMenu() {
@@ -5718,7 +5733,9 @@ function continueRun(i) {
   if (hasLiveRun(i)) return closeMenu();                     // still in memory: carry on exactly where it stopped
   if (loadGame(i)) closeMenu(); else drawMenu();
 }
-window.addEventListener("resize", () => { if (menu) drawMenu(); });     // the thumbnail follows the screen (desktop / mobile layout)
+window.addEventListener("resize", () => {                    // the thumbnails follow the layout (desktop / mobile). Only a change of layout redraws the menu: the
+  if (menu && drawnMobile !== mobileMQ.matches && !(document.activeElement instanceof HTMLInputElement)) drawMenu();   // phone keyboard resizes the page and must not rebuild the code box
+});
 
 newGame();
 moveOldSave();
