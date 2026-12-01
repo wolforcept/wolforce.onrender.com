@@ -26,6 +26,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
   const RED_HUE = 0;
   const BLUE_HUE = 215;                                                    // matches PALETTE.blue in td.jx
   const YELLOW_HUE = 55;                                                   // matches PALETTE.yellow in td.jx
+  const PURPLE_HUE = 280;                                                  // matches the purple towers
 
   // Tower body outline by colour family: red = square, blue = circle, yellow = square turned 45deg (diamond).
   // r is the half-side for "square", the half-diagonal for "diamond" and the radius for "circle". Only builds the path: the caller fills/strokes it.
@@ -137,13 +138,16 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           step({ enemy, tag, dt, world }) {
               const left = tag.amount - dt;
               left > 0
-                  ? world.setTag(enemy, { type: "slow", amount: left, factor: tag.factor })
+                  ? world.setTag(enemy, { type: "slow", amount: left, factor: tag.factor, hue: tag.hue })
                   : world.removeTag(enemy, "slow");
           },
+          // Only one slow at a time: while a slow is running, a new one only replaces it when it slows at least as much (so the bigger % always wins).
+          keepOld(old, nw) { return nw.factor < old.factor; },
           modifySpeed(enemy, tag, speed) { return speed * (1 - tag.factor); },
-          draw(enemy, tag, g) {                                              // small ice crystal pip
-              glow(g, hsl(BLUE_HUE), 8);
-              g.strokeStyle = hsl(BLUE_HUE, 1, 72); g.lineWidth = 1.2; g.lineCap = "round";
+          draw(enemy, tag, g) {                                              // small ice crystal pip, in the colour of the tower that applied the slow (blue by default)
+              const hue = tag.hue === undefined ? BLUE_HUE : tag.hue;      // (null = white, so only a missing hue means blue)
+              glow(g, hsl(hue), 8);
+              g.strokeStyle = hsl(hue, 1, 72); g.lineWidth = 1.2; g.lineCap = "round";
               g.beginPath();
               for (let i = 0; i < 3; i++) {
                   const a = (i * Math.PI) / 3 + 0.4;
@@ -212,6 +216,43 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
                   g.stroke();
               }
               g.globalAlpha = 1;
+          },
+      },
+      doom: {                                                              // Purple tier 2 (Doom Gryve): amount = seconds left (kept topped up by the tower while it holds the lock), age = seconds since the bubble formed, factor = fraction of speed removed, bonus = extra damage taken (2.5 = +250%), hue = the tower's colour
+          step({ enemy, tag, dt, world }) {
+              const left = tag.amount - dt;
+              if (left > 0) world.setTag(enemy, { type: "doom", amount: left, age: (tag.age ?? 0) + dt, factor: tag.factor, bonus: tag.bonus, hue: tag.hue });
+              else {                                                       // the lock broke (out of range): the bubble pops
+                  world.removeTag(enemy, "doom");
+                  world.ring(enemy.x, enemy.y, tag.hue, 30, 0.3, 2.5); world.burst(enemy.x, enemy.y, tag.hue, 8, 120);
+              }
+          },
+          // Only one bubble at a time: a new one only replaces a running one when it amplifies at least as much (so the bigger % always wins).
+          keepOld(old, nw) { return nw.bonus < old.bonus; },
+          modifySpeed(enemy, tag, speed) { return speed * (1 - tag.factor); },
+          modifyIncomingDamage(enemy, tag, amount) { return amount * (1 + tag.bonus); },   // the extra damage is credited to the tower that applied the bubble (see world.damage)
+          drawBody(enemy, tag, g) {                                          // a glassy bubble around the body, with a slow turning pentagon sigil inside
+              const h = tag.hue === undefined ? PURPLE_HUE : tag.hue, age = tag.age ?? 0;
+              const grow = Math.min(1, age / 0.18), ease = 1 - (1 - grow) * (1 - grow);   // pops open fast, then settles
+              const fade = Math.min(1, tag.amount / 0.2);                                  // thins out only once the lock is lost
+              const R = 17 * ease * (1 + 0.04 * Math.sin(age * 7));                        // gentle breathing
+              if (R < 1) return;
+              g.save();
+              g.globalAlpha = 0.35 + 0.65 * fade;
+              const grad = g.createRadialGradient(0, 0, R * 0.2, 0, 0, R);
+              grad.addColorStop(0, hsl(h, 0.04)); grad.addColorStop(0.7, hsl(h, 0.14)); grad.addColorStop(1, hsl(h, 0.5, 68));
+              g.fillStyle = grad; g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.fill();
+              glow(g, hsl(h), 9);
+              g.strokeStyle = hsl(h, 0.95, 72); g.lineWidth = 1.5; g.stroke();     // the rim (same path as the fill)
+              g.shadowBlur = 0;
+              g.strokeStyle = "rgba(255,255,255,0.75)"; g.lineWidth = 1.4; g.lineCap = "round";   // glint
+              g.beginPath(); g.arc(0, 0, R * 0.78, -2.6, -1.9); g.stroke();
+              g.rotate(age * 1.2);                                                         // the sigil
+              g.strokeStyle = hsl(h, 0.55, 75); g.lineWidth = 1;
+              g.beginPath();
+              for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + (i * Math.PI * 2) / 5; g.lineTo(Math.cos(a) * R * 0.5, Math.sin(a) * R * 0.5); }
+              g.closePath(); g.stroke();
+              g.restore();
           },
       },
       chill: {                                                             // -10% speed per stack, decays on its own
@@ -954,7 +995,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       {
           id: "missile",
           tier: 1,                                                          // position in its colour set (1-3)
-          name: "Red Missile Launcher",
+          name: "Warstrike",
           cost: 50,
           hp: 625,                                                            // tower health
           respawn: 10,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
@@ -1004,7 +1045,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       {
           id: "laser",
           tier: 2,                                                          // position in its colour set (1-3)
-          name: "Red Laser",
+          name: "Scorchliner",
           cost: 400,
           hp: 625,                                                            // tower health
           respawn: 7,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
@@ -1074,20 +1115,12 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
                   g.strokeStyle = hsl(tower.hue, 0.8); g.lineWidth = 2.5;
                   g.beginPath(); g.arc(0, 0, 21, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); g.stroke();
               }
-              g.save();                                                     // small tier 2 detail: thin inner frame + four corner wedges that brighten while firing
+              g.save();                                                     // small tier 2 detail: four corner wedges that brighten while firing
               g.shadowBlur = 0;
-              g.strokeStyle = hsl(tower.hue, 0.4); g.lineWidth = 1;
-              bodyPath(g, "square", 10.5); g.stroke();
               g.fillStyle = hsl(tower.hue, 1, firing ? 80 : 58);
               for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
                   g.beginPath(); g.moveTo(sx * 14, sy * 14); g.lineTo(sx * 14, sy * 8.5); g.lineTo(sx * 8.5, sy * 14); g.closePath(); g.fill();
               }
-              g.restore();
-              g.save();                                                     // rotating crystal core (square) instead of a round dot
-              g.rotate(Math.PI / 4 + (tower.age ?? 0) * (firing ? 6 : 1));
-              const q = firing ? 5.5 : 4;
-              g.fillStyle = hsl(tower.hue, 1, firing ? 90 : 70);
-              g.fillRect(-q, -q, q * 2, q * 2);
               g.restore();
           },
       },
@@ -1096,7 +1129,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       {
           id: "sniper",
           tier: 3,                                                          // position in its colour set (1-3)
-          name: "Red Sniper",
+          name: "Deadeye",
           cost: 2400,
           hp: 625,                                                            // tower health
           respawn: 4,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
@@ -1124,7 +1157,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               }
               if (self.reload <= 0) {                                        // focused + loaded: shoot, keep the focus
                   self.reload = s.reload;
-                  const mx = self.x + Math.cos(self.aim) * 26, my = self.y + Math.sin(self.aim) * 26;
+                  const mx = self.x + Math.cos(self.aim) * 37, my = self.y + Math.sin(self.aim) * 37;
                   world.count("shots");
                   world.damage(t, s.damage, self.hue);
                   world.spawn(makeTracer(mx, my, t.x, t.y, self.hue, 0.22, 3.5));
@@ -1157,26 +1190,11 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               g.fillStyle = "#04050c";
               bodyPath(g, "square", 15); g.fill();                              // red = square
               g.strokeStyle = c; g.lineWidth = 2; g.stroke();
-              // tier 3 armour detail: corner brackets on an outer frame, inner mounting plate, edge ticks, rivets that warm up as focus builds
+              // tier 3 detail: a filled square in the tower's colour, and four rivets that warm up as focus builds
               g.save();
               g.shadowBlur = 0;
-              g.strokeStyle = hsl(tower.hue, 0.75); g.lineWidth = 1.6; g.lineCap = "butt";
-              for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-                  g.beginPath();
-                  g.moveTo(sx * 19, sy * 12); g.lineTo(sx * 19, sy * 19); g.lineTo(sx * 12, sy * 19);
-                  g.stroke();
-              }
-              g.strokeStyle = hsl(tower.hue, 0.45); g.lineWidth = 1;
-              bodyPath(g, "square", 9.5); g.stroke();                       // mounting plate under the turret
-              g.strokeStyle = hsl(tower.hue, 0.6); g.lineWidth = 1.4;
-              g.beginPath();
-              for (let i = 0; i < 4; i++) {                                 // short ticks on the middle of each edge
-                  g.save(); g.rotate((i * Math.PI) / 2);
-                  g.moveTo(15, -3); g.lineTo(15, 3);
-                  g.moveTo(11.5, -1.5); g.lineTo(11.5, 1.5);
-                  g.restore();
-              }
-              g.stroke();
+              g.fillStyle = c;
+              bodyPath(g, "square", 8.5); g.fill();                         // inner square, further in than the rivets
               g.fillStyle = hsl(tower.hue, 1, 55 + 30 * focusF);
               for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.beginPath(); g.arc(sx * 11, sy * 11, 1.7, 0, Math.PI * 2); g.fill(); }
               g.restore();
@@ -1184,9 +1202,10 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               g.rotate(aim);
               const recoil = tower.flash > 0 ? -5 * (tower.flash / 0.18) : 0;
               g.fillStyle = c;
-              g.fillRect(4 + recoil, -2.2, 24, 4.4);                       // long barrel
+              g.fillRect(0, -4.5, 10, 9);                                  // breech block (stays put)
+              g.fillRect(10 + recoil, -2, 24, 4);                          // long barrel (kicks back)
               g.fillStyle = hsl(tower.hue, 1, 78);
-              g.fillRect(6 + recoil, -6, 9, 3);                            // scope
+              g.fillRect(33 + recoil, -3.2, 4, 6.4);                       // muzzle brake
               g.restore();
               if ((tower.reload ?? 0) > 0) {                               // reload ring fills back up
                   g.strokeStyle = hsl(tower.hue, 0.8); g.lineWidth = 2.5;
@@ -1196,7 +1215,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               g.beginPath(); g.arc(0, 0, 5, 0, Math.PI * 2); g.fill();
               if (tower.flash > 0) {                                       // muzzle flash
                   g.fillStyle = `rgba(255,255,255,${tower.flash / 0.18})`;
-                  g.beginPath(); g.arc(Math.cos(aim) * 30, Math.sin(aim) * 30, 7, 0, Math.PI * 2); g.fill();
+                  g.beginPath(); g.arc(Math.cos(aim) * 37, Math.sin(aim) * 37, 7, 0, Math.PI * 2); g.fill();
               }
           },
       },
@@ -1205,7 +1224,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       {
           id: "frostpulse",
           tier: 1,                                                          // position in its colour set (1-3)
-          name: "Blue Frost Pulse",
+          name: "Coldfront",
           cost: 75,
           hp: 1250,                                                            // tower health
           respawn: 10,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
@@ -1257,7 +1276,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       {
           id: "cryovolley",
           tier: 2,                                                          // position in its colour set (1-3)
-          name: "Blue Cryo Volley",
+          name: "Snowbite",
           cost: 300,
           hp: 1250,                                                            // tower health
           respawn: 7,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
@@ -1334,7 +1353,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       {
           id: "freezeray",
           tier: 3,                                                          // position in its colour set (1-3)
-          name: "Blue Freeze Ray",
+          name: "Absolute Zero",
           cost: 1800,
           hp: 1250,                                                            // tower health
           respawn: 4,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
@@ -1424,7 +1443,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       {
           id: "chainlightning",
           tier: 1,                                                          // position in its colour set (1-3)
-          name: "Yellow Chain Lightning",
+          name: "Arclight",
           cost: 90,
           hp: 625,                                                            // tower health
           respawn: 10,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
@@ -1477,20 +1496,12 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               g.fillStyle = "#04050c";
               bodyPath(g, "diamond", 19); g.fill();                            // yellow = square turned 45deg
               g.strokeStyle = c; g.lineWidth = 2; g.stroke();
-              g.fillStyle = c;                                             // four arrowheads pointing inward (they follow the aim)
-              const tips = [];
+              g.lineWidth = 1.3; g.strokeStyle = hsl(tower.hue, ready ? 1 : 0.35, 85);   // flickering bolts from the core to the four corners (fixed, they never turn)
               for (let i = 0; i < 4; i++) {
-                  const a = (tower.aim ?? 0) + (i * Math.PI * 2) / 4;
-                  tips.push({ x: Math.cos(a) * 13.5, y: Math.sin(a) * 13.5 });
-                  g.save(); g.rotate(a);
-                  g.beginPath(); g.moveTo(19, -4); g.lineTo(13.5, 0); g.lineTo(19, 4); g.closePath(); g.fill();
-                  g.restore();
-              }
-              g.lineWidth = 1.3; g.strokeStyle = hsl(tower.hue, ready ? 1 : 0.35, 85);   // flickering arcs core -> tips
-              for (const tp of tips) {
+                  const a = (i * Math.PI) / 2, tx = Math.cos(a) * 19, ty = Math.sin(a) * 19;
                   g.beginPath(); g.moveTo(0, 0);
-                  g.lineTo(tp.x * 0.5 + (Math.random() - 0.5) * 5, tp.y * 0.5 + (Math.random() - 0.5) * 5);
-                  g.lineTo(tp.x, tp.y); g.stroke();
+                  g.lineTo(tx * 0.5 + (Math.random() - 0.5) * 5, ty * 0.5 + (Math.random() - 0.5) * 5);
+                  g.lineTo(tx, ty); g.stroke();
               }
               g.fillStyle = hsl(tower.hue, 1, 80);
               g.beginPath(); g.arc(0, 0, 4.5 + Math.sin(age * 9) * (ready ? 1.2 : 0.4), 0, Math.PI * 2); g.fill();
@@ -1505,7 +1516,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       {
           id: "siphon",
           tier: 2,                                                          // position in its colour set (1-3)
-          name: "Yellow Siphon",
+          name: "Siphon",
           cost: 250,
           hp: 625,                                                            // tower health
           respawn: 7,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
@@ -1547,7 +1558,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               }
           },
           draw(tower, g) {
-              const c = hsl(tower.hue), age = tower.age ?? 0, ch = Math.min(1, tower.charge ?? 0.6);   // 0.6: the shop icon / placement ghost show a part-filled gauge
+              const c = hsl(tower.hue), age = tower.age ?? 0;
               for (const e of tower.links ?? []) {                         // drain beams, enemy -> tower
                   if (e.dead) continue;
                   const dx = e.x - tower.x, dy = e.y - tower.y, d = Math.hypot(dx, dy) || 1;
@@ -1562,26 +1573,19 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               glow(g, c, 14);
               g.fillStyle = "#04050c";
               bodyPath(g, "diamond", 19); g.fill();                            // yellow = square turned 45deg
+              g.save(); g.shadowBlur = 0;                                  // filled rounded corners: a disc on each corner, clipped to the diamond
+              bodyPath(g, "diamond", 19); g.clip();
+              g.fillStyle = c;
+              for (let i = 0; i < 4; i++) { g.beginPath(); g.arc(Math.cos((i * Math.PI) / 2) * 19, Math.sin((i * Math.PI) / 2) * 19, 9, 0, Math.PI * 2); g.fill(); }
+              g.restore();
+              bodyPath(g, "diamond", 19);
               g.strokeStyle = c; g.lineWidth = 2; g.stroke();
-              g.fillStyle = c;                                             // four slowly turning arrowheads pointing inward
+              g.fillStyle = c;                                             // four fixed arrowheads, turned 45deg: each sits outside a side of the diamond with its tip just touching it
               for (let i = 0; i < 4; i++) {
-                  g.save(); g.rotate(age * 0.8 + (i * Math.PI) / 2);
-                  g.beginPath(); g.moveTo(19, -4); g.lineTo(13.5, 0); g.lineTo(19, 4); g.closePath(); g.fill();
+                  g.save(); g.rotate(Math.PI / 4 + (i * Math.PI) / 2);
+                  g.beginPath(); g.moveTo(19.9, -4); g.lineTo(14.4, 0); g.lineTo(19.9, 4); g.closePath(); g.fill();
                   g.restore();
               }
-              const R = 8.5;                                               // inner gauge: a vessel that fills from the bottom
-              g.save();
-              g.shadowBlur = 0;
-              g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.clip();
-              g.fillStyle = hsl(tower.hue, 0.12); g.fillRect(-R, -R, 2 * R, 2 * R);
-              const top = R - 2 * R * ch;
-              g.fillStyle = hsl(tower.hue, 0.9, 60);
-              g.beginPath(); g.moveTo(-R, R);
-              for (let x = -R; x <= R; x += 2) g.lineTo(x, top + Math.sin(age * 6 + x * 0.7) * 1.1);
-              g.lineTo(R, R); g.closePath(); g.fill();
-              g.restore();
-              g.strokeStyle = hsl(tower.hue, 1, 80); g.lineWidth = 1.2;
-              g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.stroke();
               if ((tower.flash ?? 0) > 0) {                                // payout flash
                   g.fillStyle = `rgba(255,255,255,${tower.flash / 0.35})`;
                   g.beginPath(); g.arc(0, 0, 12, 0, Math.PI * 2); g.fill();
@@ -1593,7 +1597,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       {
           id: "devourer",
           tier: 3,                                                          // position in its colour set (1-3)
-          name: "Yellow Devourer",
+          name: "Devourer",
           cost: 2000,
           hp: 625,                                                            // tower health
           respawn: 4,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
@@ -1701,7 +1705,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       {
           id: "mender",
           tier: 1,                                                          // position in its colour set (1-3)
-          name: "Green Mender",
+          name: "Mender",
           cost: 120,
           hp: 2500,                                                            // tower health
           respawn: 10,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
@@ -1756,7 +1760,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               if (Math.random() < dt * 25) world.spark(t.x, t.y, self.hue, { speed: 50, max: 0.3, size: 2 });
           },
           draw(tower, g) {
-              const c = hsl(tower.hue), age = tower.age ?? 0, ch = Math.min(1, tower.buf ?? 0.6), healing = !!tower.healing;   // 0.6: shop icon / ghost show a part-filled buffer
+              const c = hsl(tower.hue), age = tower.age ?? 0, healing = !!tower.healing;
               if (tower.beamTo) {                                          // the beam: halo + core; healing beams are white-hot and pulse
                   const { dx, dy } = tower.beamTo, flick = 0.85 + 0.15 * Math.sin(age * 70);
                   g.save(); g.lineCap = "round";
@@ -1776,21 +1780,6 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               g.strokeStyle = hsl(tower.hue, 0.45); g.lineWidth = 1;
               bodyPath(g, "hexagon", 13.5); g.stroke();
               g.restore();
-              const R = 8.5;                                               // buffer vessel (hex-shaped), fills from the bottom
-              g.save(); g.shadowBlur = 0;
-              bodyPath(g, "hexagon", R); g.clip();
-              g.fillStyle = hsl(tower.hue, 0.12); g.fillRect(-R, -R, 2 * R, 2 * R);
-              const top = R - 2 * R * ch;
-              g.fillStyle = hsl(tower.hue, 0.9, healing ? 78 : 58);
-              g.beginPath(); g.moveTo(-R, R);
-              for (let x = -R; x <= R; x += 2) g.lineTo(x, top + Math.sin(age * 6 + x * 0.7) * 1.1);
-              g.lineTo(R, R); g.closePath(); g.fill();
-              g.restore();
-              g.strokeStyle = hsl(tower.hue, 1, 80); g.lineWidth = 1.2;
-              bodyPath(g, "hexagon", R); g.stroke();
-              if (healing) {                                               // a plus sign marks the healing phase
-                  g.strokeStyle = "#04050c"; g.lineWidth = 2.4; g.beginPath(); g.moveTo(-4, 0); g.lineTo(4, 0); g.moveTo(0, -4); g.lineTo(0, 4); g.stroke();
-              }
           },
       },
 
@@ -1798,7 +1787,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       {
           id: "pulsecannon",
           tier: 2,                                                          // position in its colour set (1-3)
-          name: "Green Pulse Cannon",
+          name: "Templar",
           cost: 350,
           hp: 2500,                                                            // tower health
           respawn: 7,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
@@ -1858,7 +1847,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       {
           id: "thornback",
           tier: 3,                                                          // position in its colour set (1-3)
-          name: "Green Thornback",
+          name: "Thornback",
           cost: 3000,
           hp: 2500,                                                            // tower health
           respawn: 4,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
@@ -1891,39 +1880,177 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               world.ring(self.x, self.y, self.hue, 34, 0.3, 3);
           },
           draw(tower, g) {
-              const c = hsl(tower.hue), aim = tower.aim ?? -Math.PI / 4, fl = tower.flash ?? 0, age = tower.age ?? 0;
-              glow(g, c, 14);
-              g.fillStyle = "#04050c";
-              bodyPath(g, "hexagon", 19); g.fill();                            // green = hexagon
-              g.strokeStyle = c; g.lineWidth = 2; g.stroke();
-              g.save(); g.shadowBlur = 0;
-              g.strokeStyle = hsl(tower.hue, 0.4); g.lineWidth = 1; bodyPath(g, "hexagon", 14); g.stroke();      // inner frame
-              g.restore();
-              g.save(); g.rotate(aim);                                      // three thorns fanning out toward the target, the middle one longest
-              const out = fl > 0 ? 4 : 0;
-              g.fillStyle = hsl(tower.hue, 1, 62); g.shadowBlur = 0;
-              for (const [da, L] of [[-0.62, 24], [0, 29], [0.62, 24]]) {
-                  g.save(); g.rotate(da);
-                  g.beginPath(); g.moveTo(L + out, 0); g.lineTo(9, -4.6); g.lineTo(9, 4.6); g.closePath(); g.fill();
-                  g.fillStyle = hsl(tower.hue, 1, 88); g.beginPath(); g.moveTo(L + out - 1, 0); g.lineTo(L * 0.55, -0.9); g.lineTo(L * 0.55, 0.9); g.closePath(); g.fill();
-                  g.fillStyle = hsl(tower.hue, 1, 62);
+              const aim = tower.aim ?? 0;
+              const poly = (n, r) => { g.beginPath(); for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (i * Math.PI * 2) / n; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.closePath(); };
+              const tri = (x, y) => {                                        // a small spike that orbits the tower centre toward the target
+                  g.save(); g.rotate(aim); g.translate(x, y);
+                  g.shadowBlur = 0; g.beginPath(); g.moveTo(5, 0); g.lineTo(-5, -4); g.lineTo(-5, 4); g.closePath();
+                  g.fillStyle = hsl(tower.hue, 1, 62); g.fill();
                   g.restore();
-              }
+              };
+              // body
+              g.save();
+              glow(g, hsl(tower.hue, 1, 62), 14); poly(6, 19);
+              g.fillStyle = "#04050c"; g.fill();
+              g.strokeStyle = hsl(tower.hue, 1, 62); g.lineWidth = 2; g.stroke();
               g.restore();
-              g.fillStyle = "#04050c"; g.strokeStyle = hsl(tower.hue, 1, 80); g.lineWidth = 1.4;   // a small seedpod under the core: this one gives back
-              bodyPath(g, "hexagon", 8.5); g.fill(); g.stroke();
-              if (fl > 0) { g.fillStyle = `rgba(255,255,255,${fl / 0.25 * 0.5})`; g.beginPath(); g.arc(0, 0, 11, 0, Math.PI * 2); g.fill(); }
+              // thin ring
+              g.save();
+              g.shadowBlur = 0; g.beginPath(); g.arc(0, 0, 15.5, 0, Math.PI * 2);
+              g.strokeStyle = hsl(tower.hue, 1, 60); g.lineWidth = 0.5; g.stroke();
+              g.restore();
+              // three spikes
+              tri(15, 0); tri(10.5, 6); tri(11, -5.5);
+              // core
+              g.save();
+              g.shadowBlur = 0; g.beginPath(); g.arc(0, 0, 11.5, 0, Math.PI * 2);
+              g.fillStyle = hsl(tower.hue, 1, 62); g.fill();
+              g.restore();
           },
       },
 
-      /* ---- Purple tier 1-3: blank pentagon templates (placeholders, no attack yet) ---- */
-      ...[["Purple Tower I", 50], ["Purple Tower II", 100], ["Purple Tower III", 200]].map(([name, cost], i) => ({
-          id: `purple${i + 1}`,
-          tier: i + 1,
+      /* ---- Purple tier 1: Gas Sprayer --------------------------------- */
+      {
+          id: "purple1",
+          tier: 1,                                                          // position in its colour set (1-3)
+          name: "Synezoid",
+          cost: 100,
+          hp: 900,                                                            // tower health
+          respawn: 10,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
+          hue: 280,
+          baseStats: { range: 2.6, arc: 0.6, dps: 14, slow: 0.65, slowTime: 1.2, turn: 6 },   // range in cells, arc = half-angle of the spray (rad), dps = damage per second to everything in it, slow = speed removed, slowTime in seconds, turn = rad/s
+          scale: { dps: { power: 0.12 }, slow: { speed: 0.002, cap: 0.9 }, range: { tech: 0.01 }, slowTime: { energy: 0.03 } },
+          text: ["Constantly sprays a frost gas in a wide arc, dealing {dps} damage per second to every enemy in it and slowing them by {slow:%} for {slowTime:s}.", "Only the strongest slow on an enemy counts.", "Range {range} cells"],
+          step({ dt, self, world }) {
+              const s = self.def.baseStats;
+              self.age = (self.age ?? 0) + dt;
+              self.aim = self.aim ?? -Math.PI / 4;
+              const t = world.pickTarget(self.x, self.y, self.range, "first");
+              self.firing = !!t;                                             // no cooldown: it sprays for as long as something is in range
+              if (!t) return;
+              const want = Math.atan2(t.y - self.y, t.x - self.x);
+              const da = Math.atan2(Math.sin(want - self.aim), Math.cos(want - self.aim));
+              self.aim += Math.max(-s.turn * dt, Math.min(s.turn * dt, da));    // swings toward the target, not instant
+              world.count("activeTime", dt);
+              for (const e of world.enemiesInCone(self.x, self.y, self.aim, s.arc, self.range)) {
+                  world.damage(e, s.dps * dt, self.hue, { dot: true });
+                  if (!e.dead) world.setTag(e, { type: "slow", amount: s.slowTime, factor: s.slow, hue: self.hue });   // the slow tag keeps whichever slow is stronger
+              }
+              const nx = self.x + Math.cos(self.aim) * 14, ny = self.y + Math.sin(self.aim) * 14;
+              for (let i = 0; i < 3; i++) {                                  // gas stream, in the tower's own colour
+                  world.spark(nx, ny, self.hue, { speed: self.range * 3.6, max: 0.45, size: 3.2, angle: self.aim + (Math.random() - 0.5) * 2 * s.arc });
+              }
+          },
+          draw(tower, g) {
+              const aim = tower.aim ?? 0;
+              const poly = (n, r) => { g.beginPath(); for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (i * Math.PI * 2) / n; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.closePath(); };
+              // pentagon
+              g.save(); g.translate(0, 0);
+              glow(g, hsl(tower.hue, 1, 64), 10); poly(5, 18.5);
+              g.strokeStyle = hsl(tower.hue, 1, 64); g.lineWidth = 2; g.stroke();
+              g.restore();
+              // pentagon copy (x5)
+              for (let i = 0; i < 5; i++) {
+                  g.save(); g.rotate((i * Math.PI * 2) / 5); g.translate(0, 12.5); g.rotate((-90 * Math.PI) / 180);
+                  glow(g, hsl(tower.hue, 1, 64), 10); g.beginPath(); g.moveTo(1.5, 0); g.lineTo(-1.5, -8.5); g.lineTo(-1.5, 8.5); g.closePath();
+                  g.fillStyle = hsl(tower.hue, 1, 64); g.fill();
+                  g.restore();
+              }
+              // rect
+              g.save(); g.rotate(aim); g.translate(9.5, 0);
+              g.shadowBlur = 0; g.beginPath(); g.rect(-9, -5.5, 18, 11);
+              g.fillStyle = hsl(tower.hue, 1, 25); g.fill();
+              g.strokeStyle = hsl(tower.hue, 1, 62); g.lineWidth = 1.5; g.stroke();
+              g.restore();
+              // tri
+              g.save(); g.rotate(aim); g.translate(6.5, 0); g.rotate((180 * Math.PI) / 180);
+              glow(g, hsl(tower.hue, 1, 62), 10); g.beginPath(); g.moveTo(5, 0); g.lineTo(-5, -4); g.lineTo(-5, 4); g.closePath();
+              g.fillStyle = hsl(tower.hue, 1, 62); g.fill();
+              g.restore();
+              // tri copy
+              g.save(); g.rotate(aim); g.translate(13, 0); g.rotate((180 * Math.PI) / 180);
+              glow(g, hsl(tower.hue, 1, 62), 10); g.beginPath(); g.moveTo(5, 0); g.lineTo(-5, -4); g.lineTo(-5, 4); g.closePath();
+              g.fillStyle = hsl(tower.hue, 1, 62); g.fill();
+              g.restore();
+          },
+      },
+
+      /* ---- Purple tier 2: Doom Gryve ---------------------------------- */
+      {
+          id: "purple2",
+          tier: 2,                                                          // position in its colour set (1-3)
+          name: "Doom Gryve",
+          cost: 350,
+          hp: 1250,                                                            // tower health
+          respawn: 7,                                                        // seconds to rebuild after being destroyed
+          hue: 280,
+          baseStats: { range: 5, bonus: 2.5, slow: 0.7 },                    // range in cells; bonus = extra damage taken (2.5 = +250%), slow = speed removed
+          scale: { range: { tech: 0.02 }, bonus: { power: 0.02 }, slow: { tech: 0.002, cap: 0.95 } },
+          text: ["Locks a thin beam on the leading enemy and keeps it wrapped in a bubble until it dies or leaves the range. The bubble slows it by {slow:%} and makes it take {bonus:%} more damage from every source.", "The extra damage counts as damage dealt by this tower.", "No cooldown · Range {range} cells"],
+          info: { "Extra damage": "credited to this tower", Target: "leading enemy without a bubble, held until it dies or leaves range" },
+          onDeath({ self }) { self.focusOn = null; self.beam = null; },     // drop whatever it was in the middle of
+          step({ dt, self, world }) {
+              const s = self.def.baseStats;
+              self.age = (self.age ?? 0) + dt;
+              let t = self.focusOn;
+              const ok = (e) => e && !e.dead && Math.hypot(e.x - self.x, e.y - self.y) <= self.range;
+              if (!ok(t)) {                                                // lost it (dead / out of range): lock on to the leading enemy that is not already in a bubble
+                  t = null;
+                  for (const e of world.enemiesInRange(self.x, self.y, self.range)) {
+                      if (world.getTag(e, "doom")) continue;
+                      if (!t || e.dist > t.dist) t = e;
+                  }
+                  self.focusOn = t; self.beam = null;
+                  if (!t) return;
+                  world.count("bubbles");                                  // a new lock-on
+                  world.ring(t.x, t.y, self.hue, 26, 0.35, 2.5); world.burst(t.x, t.y, self.hue, 8, 120);
+              }
+              const had = world.getTag(t, "doom");
+              if (had && had.src && had.src !== self.src) { self.focusOn = null; self.beam = null; return; }   // another Doom Gryve got it first: look for another target
+              self.aim = Math.atan2(t.y - self.y, t.x - self.x);
+              self.beam = { dx: t.x - self.x, dy: t.y - self.y };
+              world.count("activeTime", dt);
+              world.setTag(t, { type: "doom", amount: 0.3, age: had?.age ?? 0, factor: s.slow, bonus: s.bonus, hue: self.hue });   // topped up every tick: it only runs out once the lock is lost
+          },
+          draw(tower, g) {
+              const aim = tower.aim ?? 0;
+              const poly = (n, r) => { g.beginPath(); for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (i * Math.PI * 2) / n; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.closePath(); };
+              if (tower.beam) {                                            // the beam: a thin line from the core to the bubbled enemy, with small pulses running down it
+                  const age = tower.age ?? 0, dx = tower.beam.dx, dy = tower.beam.dy, len = Math.hypot(dx, dy) || 1;
+                  const x0 = (dx / len) * 10, y0 = (dy / len) * 10;
+                  g.save(); g.lineCap = "round"; g.globalAlpha = 0.85 + 0.15 * Math.sin(age * 60);
+                  glow(g, hsl(tower.hue), 12);
+                  g.strokeStyle = hsl(tower.hue, 0.45, 60); g.lineWidth = 3.5;
+                  g.beginPath(); g.moveTo(x0, y0); g.lineTo(dx, dy); g.stroke();
+                  g.strokeStyle = hsl(tower.hue, 1, 88); g.lineWidth = 1;
+                  g.beginPath(); g.moveTo(x0, y0); g.lineTo(dx, dy); g.stroke();
+                  g.shadowBlur = 0; g.fillStyle = hsl(tower.hue, 1, 92);
+                  for (let i = 0; i < 3; i++) { const q = (age * 1.2 + i / 3) % 1; g.beginPath(); g.arc(x0 + (dx - x0) * q, y0 + (dy - y0) * q, 1.6, 0, Math.PI * 2); g.fill(); }
+                  g.restore();
+              }
+              // pentagon
+              g.save(); g.translate(0, 0);
+              glow(g, hsl(tower.hue, 1, 64), 14); poly(5, 18.5);
+              g.strokeStyle = hsl(tower.hue, 1, 64); g.lineWidth = 2; g.stroke();
+              g.restore();
+              // pentagon copy (x5)
+              for (let i = 0; i < 5; i++) {
+                  g.save(); g.rotate((i * Math.PI * 2) / 5); g.translate(0, 8);
+                  glow(g, hsl(tower.hue, 1, 64), 8); poly(5, 9);
+                  g.strokeStyle = hsl(tower.hue, 1, 64); g.lineWidth = 1.5; g.stroke();
+                  g.restore();
+              }
+          },
+      },
+
+      /* ---- Purple tier 3: blank pentagon template (placeholder, no attack yet) ---- */
+      ...[["Purple Tower III", 200]].map(([name, cost], i) => ({
+          id: `purple${i + 3}`,
+          tier: i + 3,
           name,
           cost,
           hp: 1250,                                                          // tower health
-          respawn: [10, 7, 4][i],                                            // seconds to rebuild after being destroyed
+          respawn: [4][i],                                                // seconds to rebuild after being destroyed
           hue: 280,
           baseStats: { range: 4, rate: 1, damage: 0, radius: 0 },
           scale: {},
@@ -3200,7 +3327,8 @@ const CELL = 40;
 let COLS = 20, ROWS = 12, W = COLS * CELL, H = ROWS * CELL;   // level size in cells / px: set by buildMap() from the current map
 const DT = 1 / 60;                       // fixed timestep
 const START_GOLD = 75, SELL_REFUND = 0.7;
-const CHEATS = { power: false, godlike: false };                   // session-only modifiers from the secret box on the main menu: never saved
+const costOf = (def) => (CHEATS.freedom ? 0 : def.cost);     // FREEDOM: every tower is free until the page is refreshed
+const CHEATS = { power: false, godlike: false, freedom: false };                   // session-only modifiers from the secret box on the main menu: never saved
 let NEXUS_HP = 100;                                              // the current map's total nexus health: set by newGame() from the map's `nexusHp`
 const ATTACK_TILES = 3;                                          // an enemy attacks every this many tiles travelled (at a tile centre), starting at a random phase
 const NEXUS_HIT = 1;                                             // nexus HP lost per enemy that reaches the gate, whatever the enemy or wave
@@ -3222,13 +3350,27 @@ const PALETTE = { red: 0, yellow: 55, green: 130, blue: 215 };
 const OPPOSITE = { red: "green", green: "red", blue: "yellow", yellow: "blue" };
 const MATCH_MULT = 1.5, OPPOSITE_MULT = 0.5;
 const colorKey = (h) => (h == null ? null : Object.keys(PALETTE).find((k) => hueDistance(PALETTE[k], h) <= 1) ?? null);
-const hueKey = (h) => colorKey(h) ?? (h == null ? "white" : "other");   // "red" | "yellow" | "green" | "blue" | "white" | "other": a hue as a stats path segment
+const hueKey = (h) => colorKey(h) ?? (h == null ? "white" : Math.abs(h - 280) <= 1 ? "purple" : "other");   // "red" | "yellow" | "green" | "blue" | "purple" | "white" | "other": a hue as a stats path segment (purple towers need their own, or their stats would clash with "other")
 const colorName = (h) => colorKey(h) ?? (h == null ? "white" : `${Math.round(h)}\u00b0`);
-function colorMultiplier(towerHue, enemyHue) {   // same colour 150%, opposite colour 50%, everything else (and white) 100%
-  const a = colorKey(towerHue), b = colorKey(enemyHue);
+const PURPLE_HUE = 280, PURPLE_MULT = { red: 1.25, blue: 1.25, yellow: 0.75, green: 0.75 };   // purple towers: 125% vs red and blue, 75% vs yellow and green
+const isPurple = (h) => h != null && hueDistance(h, PURPLE_HUE) <= 1;
+function colorMultiplier(towerHue, enemyHue) {   // same colour 150%, opposite colour 50%, everything else (and white) 100%; purple towers use PURPLE_MULT
+  const b = colorKey(enemyHue);
+  if (isPurple(towerHue)) return b ? PURPLE_MULT[b] : 1;
+  const a = colorKey(towerHue);
   if (!a || !b) return 1;                        // white on anything / anything on white: normal damage
   if (a === b) return MATCH_MULT;
   return OPPOSITE[a] === b ? OPPOSITE_MULT : 1;
+}
+// The matchup table a tower of this hue shows: [[multiplier, [enemy colours]], ...] (null for white). The text on every tower panel comes from this.
+function matchupRows(hue) {
+  if (isPurple(hue)) {
+    const by = {};
+    for (const [c, m] of Object.entries(PURPLE_MULT)) (by[m] ??= []).push(c);
+    return Object.entries(by).sort((a, b) => b[0] - a[0]).map(([m, cs]) => [+m, cs]);
+  }
+  const key = colorKey(hue);
+  return key ? [[MATCH_MULT, [key]], [OPPOSITE_MULT, [OPPOSITE[key]]]] : null;
 }
 
 
@@ -3355,13 +3497,30 @@ const map5DesktopBoard = () => [
   "         WW         ",
   "         WW         ",
 ];
+// Highway: two wide lanes along the top and bottom, joined by an open middle strip, with two wall blocks in between. Spawner on the left, nexus on the right.
+const highwayBoard = () => [
+  "WWWWWWWWWWWWWWWWWWW",
+  "WWWWWWWWWWWWWWWWWWW",
+  "                   ",
+  "                   ",
+  "   WWWW     WWWW   ",
+  "   WWWW     WWWW   ",
+  " S WWWW     WWWW G ",
+  "   WWWW     WWWW   ",
+  "   WWWW     WWWW   ",
+  "                   ",
+  "                   ",
+  "WWWWWWWWWWWWWWWWWWW",
+  "WWWWWWWWWWWWWWWWWWW",
+];
 const SECTIONS = [{ id: "tutorial", name: "Warmup" }, { id: "easy", name: "Easy" }, { id: "medium", name: "Medium" }, { id: "hard", name: "Hard" }];   // the headings of the main menu list; a map says which one it is in with section
 const MAPS = [
   { id: "tut-red",    section: "tutorial", name: "The Bend",    goal: 20, nexusHp: 20, colors: ["red"], unlocks: [{ type: "towers", set: "blue" }], desktop: map1Board(), mobile: map1Board() },
-  { id: "tut-blue",   section: "tutorial", name: "Roundabout",  goal: 50, nexusHp: 100, after: "tut-red", colors: ["red", "blue"], unlocks: [{ type: "towers", set: "yellow" }], desktop: map2Board(), mobile: map2Board() },   // goals other than Map 1's are placeholders
-  { id: "tut-yellow", section: "tutorial", name: "Zigzag",      goal: 50, nexusHp: 100, after: "tut-blue", colors: ["red", "blue", "yellow"], unlocks: [{ type: "towers", set: "green" }], desktop: zigzagBoard(), mobile: zigzagBoard() },
-  { id: "tut-green",  section: "tutorial", name: "Rockslide",   goal: 50, nexusHp: 100, after: "tut-yellow", colors: ["red", "blue", "yellow", "green"], desktop: blobsBoard(), mobile: blobsBoard() },
-  { id: "map1", section: "easy", name: "Fortress", goal: 50, nexusHp: 100, after: "tut-green", colors: ["red", "blue", "yellow", "green"], unlocks: [{ type: "towers", set: "purple" }], desktop: map5DesktopBoard(), mobile: map5MobileBoard() },   // unlocked by beating Map 4; beating it unlocks the purple towers
+  { id: "tut-blue",   section: "tutorial", name: "Roundabout",  goal: 20, nexusHp: 20, after: "tut-red", colors: ["red", "blue"], unlocks: [{ type: "towers", set: "yellow" }], desktop: map2Board(), mobile: map2Board() },
+  { id: "tut-yellow", section: "tutorial", name: "Zigzag",      goal: 20, nexusHp: 20, after: "tut-blue", colors: ["red", "blue", "yellow"], unlocks: [{ type: "towers", set: "green" }], desktop: zigzagBoard(), mobile: zigzagBoard() },
+  { id: "tut-green",  section: "tutorial", name: "Rockslide",   goal: 20, nexusHp: 20, after: "tut-yellow", colors: ["red", "blue", "yellow", "green"], unlocks: [{ type: "item", kind: "overdrive" }], desktop: blobsBoard(), mobile: blobsBoard() },
+  { id: "map1", section: "easy", name: "Fortress", goal: 30, nexusHp: 20, after: "tut-green", colors: ["red", "blue", "yellow", "green"], unlocks: [{ type: "towers", set: "purple" }], desktop: map5DesktopBoard(), mobile: map5MobileBoard() },   // unlocked by beating Map 4; beating it unlocks the purple towers
+  { id: "highway", section: "easy", name: "Highway", goal: 30, nexusHp: 20, after: "map1", colors: ["red", "blue", "yellow", "green"], desktop: highwayBoard(), mobile: highwayBoard() },
 ];
 const allowedHues = () => MAPS[mapIndex].colors.map((n) => PALETTE[n]);                       // hues in play on the current map
 const hueAllowed = (h) => h == null || allowedHues().includes(h);                              // white (null) is always allowed
@@ -3619,17 +3778,20 @@ const world = {
     if (enemy.dead) return;
     const src = world.src ?? "other", hpBefore = enemy.hp, bite = opts.bite, dot = !!(opts.dot || opts.noFlash || world.inTag);
     let amt = raw * (CHEATS.power ? 100 : 1);                     // UNLIMITED POWER
+    const credit = {};                                            // extra damage that debuffs added, by the tower that applied each debuff: that part counts as THEIR damage, not the shooter's
     for (const tag of Object.values(enemy.tags)) {
       const hook = TAGS[tag.type]?.modifyIncomingDamage;
       if (hook) {
         const n = hook(enemy, tag, amt);
         if (bite == null && n !== amt) tracker.add(`${n > amt ? "tagGain" : "tagLoss"}.${tag.type}.${tag.src ?? "other"}`, Math.abs(n - amt));
+        if (bite == null && n > amt && tag.src != null && tag.src !== src) credit[tag.src] = (credit[tag.src] ?? 0) + (n - amt);
         amt = n;
       }
     }
-    let matchup = "ignored";
+    let matchup = "ignored", colorM = 1;
     if (!opts.ignoreColor) {
       const before = amt, m = colorMultiplier(sourceHue, world.enemyHue(enemy));
+      colorM = m;
       amt *= m;
       matchup = m > 1 ? "match" : m < 1 ? "opposite" : colorKey(sourceHue) == null || colorKey(world.enemyHue(enemy)) == null ? "white" : "neutral";
       if (bite == null && amt !== before) tracker.add(`${amt > before ? "colorGain" : "colorLoss"}.${src}`, Math.abs(amt - before));
@@ -3639,12 +3801,17 @@ const world = {
     // --- statistics: only health actually removed counts; the excess of a killing blow is overkill
     const removed = Math.max(0, Math.min(hpBefore, amt)), dealt = bite == null ? removed : Math.min(removed, bite), killed = enemy.hp <= 0;
     if (dealt > 0) {
-      tracker.add(`damage.${src}`, dealt);
+      let own = dealt;                                            // what the shooter itself did: the debuffs' share of what was really taken goes to the towers that applied them
+      if (amt > 0) for (const [by, extra] of Object.entries(credit)) {
+        const share = Math.min(own, (extra * colorM * dealt) / amt);
+        if (share > 0) { tracker.add(`damage.${by}`, share); own -= share; }
+      }
+      if (own > 0) tracker.add(`damage.${src}`, own);
       tracker.add(`damageByEnemy.${enemy.def.id}`, dealt);
       tracker.add(`damageByEnemyColor.${hueKey(enemy.hue)}`, dealt);
       tracker.add(`damageMatchup.${matchup}`, dealt);
       tracker.add(`damageKind.${dot ? "overTime" : "direct"}`, dealt);
-      if (!dot) { tracker.add(`hits.${src}`); tracker.max(`peak.hit.${src}`, dealt); }
+      if (!dot) { tracker.add(`hits.${src}`); if (own > 0) tracker.max(`peak.hit.${src}`, own); }
     }
     if (bite != null) { tracker.add(`devouredHp.${src}`, removed - dealt); if (killed) tracker.add(`devoured.${src}`); }
     else if (killed) tracker.add(`overkill.${src}`, Math.max(0, amt - Math.max(0, hpBefore)));
@@ -3674,6 +3841,7 @@ const world = {
     // Tag API (deliberately tiny)
   setTag(enemy, tag) {                                         // extra fields (e.g. hue) are kept; the tag also remembers who applied it (src), so its damage is credited to that tower
     const had = enemy.tags[tag.type], src = tag.src ?? world.src ?? had?.src ?? null;
+    if (had && TAGS[tag.type]?.keepOld?.(had, tag)) return;      // a tag type can refuse to be replaced (the slow keeps the stronger one)
     enemy.tags[tag.type] = { ...tag, src };
     if (!had) { tracker.add(`debuffs.${tag.type}`); tracker.add(`debuffsBy.${src ?? "other"}`); }   // new applications only, not refreshes
   },
@@ -3841,7 +4009,10 @@ const STAT_STRENGTH = 2.5;                                   // how much stats m
 const noStats = () => ({ power: 0, speed: 0, tech: 0, energy: 0 });
 function statPoints(tw) {                                      // permanent (docked) points + slotted boosters
   const pts = { ...noStats(), ...tw.perm };
-  for (const it of tw.slots) if (it.kind in STATS) pts[it.kind] += BOOST;
+  for (const it of tw.slots) {
+    if (it.kind in STATS) pts[it.kind] += BOOST;
+    else if (DUALS[it.kind]) for (const st of DUALS[it.kind].stats) pts[st] += DUAL_BOOST;
+  }
   return pts;
 }
 // values = the tower's numbers with these stat points; bonus[key] = [[stat, change from base], ...] for the description.
@@ -3943,7 +4114,10 @@ ITEMS.docker = {
     if (!tw.slots.length) { note("Nothing to dock: put items in its slots first"); return false; }
     for (const it of tw.slots) if (it.kind === "crystal") tw.baseHue = it.hue;
     tracker.add("dockings");
-    for (const it of tw.slots) if (it.kind in STATS) tracker.add(`dockedPoints.${it.kind}`, BOOST);
+    for (const it of tw.slots) {
+      if (it.kind in STATS) tracker.add(`dockedPoints.${it.kind}`, BOOST);
+      else if (DUALS[it.kind]) for (const st of DUALS[it.kind].stats) tracker.add(`dockedPoints.${st}`, DUAL_BOOST);
+    }
     tw.perm = statPoints(tw);
     tw.slots = [];
     applyStats(tw);
@@ -3952,6 +4126,37 @@ ITEMS.docker = {
     return true;
   },
 };
+// ---- Dual boosters (rare): one slot, a smaller bonus in TWO stats. Each one's colour mixes its two stat colours (Power red, Speed blue, Tech yellow, Energy green):
+//   Overdrive  Power+Speed  (red+blue)     purple      Ordnance  Power+Tech   (red+yellow)   orange     Vanguard  Power+Energy (red+green)    indigo (the long way round the wheel: opposites have no clean middle)
+//   Overclock  Speed+Tech   (blue+yellow)  white (blue and yellow light add up to white)       Surge     Speed+Energy (blue+green)   teal       Catalyst  Tech+Energy  (yellow+green) lime
+// DUAL_UNLOCKS says which map unlocks each one (it can drop once that map has been beaten). A dual with no entry here is defined but never drops yet: add the map id to hand it out.
+const DUAL_BOOST = 7;                                                   // stat points given to EACH of its two stats
+const DUALS = {
+  overdrive: { name: "Overdrive", stats: ["power", "speed"], tint: 290 },
+  ordnance:  { name: "Ordnance",  stats: ["power", "tech"],  tint: 25 },
+  vanguard:  { name: "Vanguard",  stats: ["power", "energy"], tint: 245 },
+  overclock: { name: "Overclock", stats: ["speed", "tech"],  tint: null },
+  surge:     { name: "Surge",     stats: ["speed", "energy"], tint: 172 },
+  catalyst:  { name: "Catalyst",  stats: ["tech", "energy"], tint: 92 },
+};
+const DUAL_UNLOCKS = { overdrive: "tut-green" };
+const dualGlyph = (a, b) => (c) => {                                    // the two stat glyphs, small, one above the other
+  c.save(); c.translate(-4.2, -4.2); c.scale(0.58, 0.58); GLYPHS[a](c); c.restore();
+  c.save(); c.translate(4.2, 4.2); c.scale(0.58, 0.58); GLYPHS[b](c); c.restore();
+};
+for (const [kind, d] of Object.entries(DUALS)) {
+  const [a, b] = d.stats, A = STATS[a].name, B = STATS[b].name;
+  ITEMS[kind] = {
+    tint: () => d.tint,
+    name: () => `${d.name} booster`,
+    rarity: "rare",
+    short: `+${DUAL_BOOST} ${A} and +${DUAL_BOOST} ${B}. Takes a tower slot and stacks.`,
+    desc: `Rare. Takes one of a tower's ${SLOT_MAX} slots: +${DUAL_BOOST} ${A} and +${DUAL_BOOST} ${B}. Each tower uses them in its own way (see its description). Several stack. Drag it onto a tower (or click it, then click a tower). Click it in the tower's panel to take it back out.`,
+    draw: (it, x, y, t, scale = 1, alpha = 1, c) => drawBadge(c, x, y, d.tint, t, scale, alpha, dualGlyph(a, b)),
+    use: (tw, it) => slotInto(tw, it),
+  };
+}
+const dualUnlocked = (kind) => !!DUAL_UNLOCKS[kind] && isBeaten(DUAL_UNLOCKS[kind]);
 const itemHue = (it) => ITEMS[it.kind].hue?.(it);               // undefined when the item carries no colour (only the crystal does)
 const itemCol = (it) => hsl(itemTint(it) ?? null);
 
@@ -3996,9 +4201,9 @@ world.dropCoins = (x, y, n, value = 5) => {                                     
   }
 };
 
-const DROP_WEIGHTS = [["heal", 9], ["power", 9], ["speed", 9], ["tech", 9], ["energy", 9], ["crystal", 9], ["wallremover", 9], ["move", 7], ["docker", 5]];   // every normal item is equally likely; only the rare ones (move, docker) come up less often
+const DROP_WEIGHTS = [["heal", 9], ["power", 9], ["speed", 9], ["tech", 9], ["energy", 9], ["crystal", 9], ["wallremover", 9], ["move", 7], ["docker", 5], ...Object.keys(DUALS).map((k) => [k, 5])];   // every normal item is equally likely; only the rare ones (move, docker, the dual boosters) come up less often
 // A booster belongs to its stat's colour (Power red, Speed blue, Tech yellow, Energy green). Crystals recolour any tower, so they appear once a map has more than one colour (on a one-colour map they would change nothing). The rest are colourless.
-const itemAllowed = (kind) => (kind in STATS ? hueAllowed(STATS[kind].tint) : kind === "crystal" ? allowedHues().length > 1 : kind === "wallremover" ? terrain.some((row) => row.includes("W")) : true);
+const itemAllowed = (kind) => (kind in STATS ? hueAllowed(STATS[kind].tint) : kind in DUALS ? dualUnlocked(kind) && DUALS[kind].stats.every((s) => hueAllowed(STATS[s].tint)) : kind === "crystal" ? allowedHues().length > 1 : kind === "wallremover" ? terrain.some((row) => row.includes("W")) : true);
 function makeItem(kind, e) {
   if (kind !== "crystal") return { kind };
   const hues = allowedHues();
@@ -4058,6 +4263,7 @@ function tick(dt) {
   tracker.max("peak.gold", world.gold); tracker.max("peak.enemies", world.enemies.length); tracker.max("peak.towers", world.towers.length);
   if (CHEATS.power) tracker.max("flag.cheatPower", 1);
   if (CHEATS.godlike) tracker.max("flag.cheatGodlike", 1);
+  if (CHEATS.freedom) tracker.max("flag.cheatFreedom", 1);
   G.nexusFlash = Math.max(0, G.nexusFlash - dt);
   spawner(dt);
   for (const e of world.enemies) {                           // tag behaviour
@@ -4456,7 +4662,7 @@ function render() {
   if (G.placing && mouse.in) {                               // placement ghost
     const c = Math.floor(mouse.x / CELL), r = Math.floor(mouse.y / CELL);
     if (c >= 0 && c < COLS && r >= 0 && r < ROWS) {
-      const ok = !placeCheck(c, r) && world.gold >= G.placing.cost;
+      const ok = !placeCheck(c, r) && world.gold >= costOf(G.placing);
       const ghost = { def: G.placing, x: (c + 0.5) * CELL, y: (r + 0.5) * CELL, hue: G.placing.hue ?? null,
                       range: G.placing.baseStats.range * CELL, age: t, aim: 0 };
       ring(ghost.x, ghost.y, ghost.range, ok ? "rgba(255,255,255,0.8)" : "rgba(255,59,107,0.9)", t);
@@ -4754,17 +4960,23 @@ function statRow(pts) {                                        // the colour key
   for (const [stat, st] of Object.entries(STATS)) row.append(statSpan(stat, `${st.name} ${num(pts[stat])}`));
   return row;
 }
-function matchupNode(hue) {                                    // colour matchups: bold, each in the colour of the enemy it is about
-  const key = colorKey(hue);
-  if (!key) return null;
+function matchupNode(hue) {                                    // colour matchups: one line per multiplier, each enemy colour named in its own colour
+  const rows = matchupRows(hue);
+  if (!rows) return null;
   const mu = el("div", "margin-top:6px;display:flex;flex-direction:column;gap:2px;");
-  for (const [pct, other] of [[MATCH_MULT, key], [OPPOSITE_MULT, OPPOSITE[key]]]) {
-    mu.append(el("div", `font-weight:800;color:${hsl(PALETTE[other], 1, 66)};text-shadow:0 0 8px ${hsl(PALETTE[other], 0.6)};`, `${Math.round(pct * 100)}% damage to ${other}`));
+  for (const [pct, others] of rows) {
+    const line = el("div", "font-weight:800;color:#e6eeff;");
+    line.append(el("span", `color:${hsl(hue, 1, 66)};text-shadow:0 0 8px ${hsl(hue, 0.6)};`, `${Math.round(pct * 100)}%`), " damage to ");   // the percentage in the tower's own colour
+    others.forEach((c, i) => {
+      if (i) line.append(i === others.length - 1 ? " and " : ", ");
+      line.append(el("span", `color:${hsl(PALETTE[c], 1, 66)};text-shadow:0 0 8px ${hsl(PALETTE[c], 0.6)};`, c));
+    });
+    mu.append(line);
   }
   return mu;
 }
 const towerTip = (def, anchor) => ({ anchor, side: "left", key: () => "tower-" + def.id, build() {
-  const d = tipNode(def.name, `${def.cost}g`, [], def.text ? null : def.desc);
+  const d = tipNode(def.name, `${costOf(def)}g`, [], def.text ? null : def.desc);
   if (def.text) d.append(towerText(def, noStats()), statRow(noStats()));
   const mu = matchupNode(def.hue ?? null);
   if (mu) d.append(mu);
@@ -4875,9 +5087,9 @@ ui.towerBtns = TOWERS.map((def) => {
   const cv = document.createElement("canvas");                         // the tower's own symbol (white, like a freshly placed tower)
   cv.width = 40 * dpr; cv.height = 40 * dpr; cv.style.cssText = "width:40px;height:40px;display:block;flex:none;";
   const cg = cv.getContext("2d"); cg.dpr = 0.25; cg.setTransform(dpr, 0, 0, dpr, 0, 0); cg.translate(20, 20);   // dpr 0.25 = a small glow that stays inside the tile
-  try { def.draw({ def, x: 0, y: 0, hue: def.hue ?? null, aim: 0, age: 1, flash: 0, cd: 0, range: 0, sockets: def.sockets ? Array(def.sockets).fill(null) : undefined }, cg); }   // range 0: no aura, just the tower
+  try { def.draw({ def, x: 0, y: 0, hue: def.hue ?? null, aim: 0, age: 1, flash: 0, cd: 0, range: 0, sockets: def.sockets ? Array(def.sockets).fill(null) : undefined }, cg); drawCore(cg, def.hue ?? null, 1, 0); }   // range 0: no aura, just the tower
   catch (err) { /* an icon that fails to draw is just left empty */ }
-  b.append(cv, el("span", "color:#ffe066;font-size:13px;font-weight:700;", `${def.cost}g`));
+  b.append(cv, el("span", "color:#ffe066;font-size:13px;font-weight:700;", `${costOf(def)}g`));
   b.onclick = () => { G.placing = G.placing === def ? null : def; G.selected = null; G.held = null; G.moving = null; };
   hoverTip(b, (a) => towerTip(def, a));
   pT.append(b); return { def, b };
@@ -4971,6 +5183,12 @@ style.textContent += `
     .m-towers .tbtn canvas{width:32px!important;height:32px!important}
   }
 `;
+style.textContent += `
+  @media not ((max-width:640px) or ((pointer:coarse) and (max-height:520px))){
+    .m-items,.m-towers{background:none;border:0;box-shadow:none}
+    .m-items .head,.m-towers .head{display:none}
+  }
+`;                                                           // desktop: the two side columns have no title and no box
 mobileMQ.addEventListener("change", () => resizeView());
 
 // the canvas always fills the stage; the level is drawn at scale view.s and scrolled by view.x / view.y
@@ -5026,7 +5244,10 @@ function towerDetails(box, t, full) {
     title.append(el("span", `margin-left:6px;font-size:11.5px;color:${hsl(t.hue, 1, 70)};`, t.hue == null ? "white" : colorName(t.hue)));
     box.head = full ? el("div", "color:#9fb0d8;font-size:11.5px;") : null;
     box.replaceChildren(title, ...(full ? [box.head] : []));
-    if (full) { if (t.shopDef.text) box.append(towerText(t.shopDef, pts), statRow(pts)); else box.append(el("div", "margin-top:6px;", t.shopDef.desc)); }
+    if (full) {
+      if (t.shopDef.text) box.append(towerText(t.shopDef, pts), statRow(pts)); else box.append(el("div", "margin-top:6px;", t.shopDef.desc));
+      const mu = matchupNode(t.hue); if (mu) box.append(mu);              // the same matchup lines the shop tip and the codex show (t.hue: a crystal can recolour it)
+    }
   }
   if (full) setText(box.head, `HP ${Math.ceil(t.hp)}/${t.maxHp}` + (t.def.status ? ` · ${t.def.status(t)}` : "") +
     (t.state === "dead" ? " · destroyed until the next wave" : t.state === "respawning" ? ` · respawning ${Math.ceil(t.rpDur - t.rp)}s` : ""));
@@ -5059,7 +5280,7 @@ function updateUI() {
   const hues = loadoutHues();
   for (const { def, b } of ui.towerBtns) {
     b.style.display = hues.includes(def.hue) ? "" : "none";            // only the towers of the sets picked on the main menu (and unlocked)
-    b.classList.toggle("poor", world.gold < def.cost);                 // can't afford it yet: greyed out (still hoverable for its stats)
+    b.classList.toggle("poor", world.gold < costOf(def));                 // can't afford it yet: greyed out (still hoverable for its stats)
     b.style.borderColor = G.placing === def ? "#fff" : "#1f3a6e";
     b.style.boxShadow = G.placing === def ? "0 0 12px rgba(255,255,255,.6)" : "none";
   }
@@ -5234,7 +5455,7 @@ function doMove(c, r) {
 const towerSrc = (def) => `${hueKey(def.hue ?? null)}.tier${def.tier ?? 0}`;
 function makeTower(def, c, r) {                                          // a fresh tower of this type on cell (c, r)
   const tw = { def, col: c, row: r, x: (c + 0.5) * CELL, y: (r + 0.5) * CELL,
-               hue: def.hue ?? null, range: def.baseStats.range * CELL, cost: def.cost, born: world.time,
+               hue: def.hue ?? null, range: def.baseStats.range * CELL, cost: costOf(def), born: world.time,
                hp: def.hp, maxHp: def.hp, state: "alive", uid: ++towerUid,
                shopDef: def, slots: [], perm: noStats(), baseHue: def.hue ?? null, src: towerSrc(def),
                sockets: def.sockets ? Array(def.sockets).fill(null) : undefined };   // hue null = white
@@ -5607,12 +5828,12 @@ canvas.addEventListener("click", (ev) => {
     const def = G.placing;
     const why = placeCheck(c, r, true);
     if (why) return note(why);
-    if (world.gold < def.cost) return note("Not enough gold");
-    world.gold -= def.cost;
+    if (world.gold < costOf(def)) return note("Not enough gold");
+    world.gold -= costOf(def);
     grid[r][c] = "tower";
     if (TERRAIN[terrain[r][c]].walk) rebuildField();                   // a tower on open space changes the route
     const tw = makeTower(def, c, r);
-    tracker.add(`built.${tw.src}`); tracker.add(`spent.${tw.src}`, def.cost);
+    tracker.add(`built.${tw.src}`); tracker.add(`spent.${tw.src}`, costOf(def));
     world.towers.push(tw);
     world.ring(tw.x, tw.y, tw.hue, tw.range * 0.6, 0.5, 3);            // placement animation
     world.burst(tw.x, tw.y, tw.hue, 12, 150);
@@ -5843,7 +6064,7 @@ const STAT_SEG = {                                                         // re
   direct: "Direct hits", overTime: "Over time (beams, burns)", kills: "Enemy kills", coins: "Coins collected", refunds: "Tower sales", item: "Items",
   hit: "Biggest single hit", gold: "Most gold held", enemies: "Most enemies alive at once", towers: "Most towers at once", x1: "Speed 1x", x2: "Speed 2x", x3: "Speed 3x",
   fire: "Burn", sear: "Sear", slow: "Slow", frozen: "Frozen", deepfreeze: "Deep freeze", shock: "Shock", chill: "Chill", blocked: "Blocked", mark: "Mark", grav: "Gravity", stun: "Stun",
-  corrode: "Corrode", frost: "Frost stacks", thrown: "Thrown back",
+  corrode: "Corrode", doom: "Doom bubble", frost: "Frost stacks", thrown: "Thrown back",
 };
 const statCap = (k) => k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
 function statSeg(seg, parent) {                                            // one path segment -> its readable name
@@ -5865,7 +6086,7 @@ const statFmt = (v, f) => {
   else if (a >= 100 || Number.isInteger(v)) t = String(Math.round(v)); else t = v.toFixed(a >= 10 ? 1 : 2).replace(/\.?0+$/, "");
   return f === "g" ? t + "g" : f === "c" ? t + " cells" : t;
 };
-const statHue = (seg) => (seg in PALETTE ? `hsl(${PALETTE[seg]} 85% 60%)` : null);
+const statHue = (seg) => (seg in PALETTE ? `hsl(${PALETTE[seg]} 85% 60%)` : seg === "purple" ? "hsl(280 85% 66%)" : null);
 const statSrcName = (src) => { const [c, t] = src.split("."); return t ? statSeg(t, c) : statSeg(c, null); };
 
 let statsEl = null, statsRootWasInert = false;
@@ -5928,7 +6149,7 @@ function openStats() {
   // notices
   const flags = tracker.tree("flag");
   if (flags.partialSave) body.append(el("div", "", "This game was saved before statistics existed, so the figures only cover play since it was loaded.", "st-warn"));
-  if (flags.cheatPower || flags.cheatGodlike) body.append(el("div", "", `Modified run: ${[flags.cheatPower && "unlimited power", flags.cheatGodlike && "godlike"].filter(Boolean).join(" and ")} cheat used, so the figures are not a fair record.`, "st-warn"));
+  if (flags.cheatPower || flags.cheatGodlike || flags.cheatFreedom) body.append(el("div", "", `Modified run: ${[flags.cheatPower && "unlimited power", flags.cheatGodlike && "godlike", flags.cheatFreedom && "freedom"].filter(Boolean).join(" and ")} cheat used, so the figures are not a fair record.`, "st-warn"));
   // highlights (worked out here, not stored)
   const dmg = tracker.get("damage"), kills = tracker.get("kills"), real = tracker.get("timeReal"), game = tracker.get("timeGame"), spent = tracker.get("spent");
   const shots = tracker.get("shots"), hits = tracker.get("hits"), leaks = tracker.get("leaks");
@@ -6001,6 +6222,186 @@ style.textContent += `
   .st-cat>summary{font-weight:700}.st-kids{margin-left:14px;padding-left:6px;border-left:1px solid rgba(255,255,255,.08)}
   .st-kids .st-kids .nm{color:#a9b8de}
   @media (max-width:520px){.st-row .bar{width:34px}.st-hl{grid-template-columns:repeat(2,1fr)}}
+`;
+
+/* ---- Codex ---------------------------------------------------------------
+ * The book button on the main menu opens this overlay: tabs for Towers, Items and Enemies, each listing everything with its description and details.
+ * It reads TOWERS, ITEMS, DUALS and ENEMIES directly, so new content shows up here by itself (an enemy's one-line description goes in ENEMY_NOTES). */
+const BOOK_SVG = '<svg viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 4 4.8v13c3-.3 6 .2 8 1.7 2-1.5 5-2 8-1.7v-13c-3-.3-6 .2-8 1.7z"/><path d="M12 6.5v13"/></svg>';
+const ENEMY_NOTES = {
+  drifter: "The standard enemy: average health and speed. The most common one.",
+  dasher: "Fast and fragile: moves 1.5x as fast as a Drifter but has only 75% of its health.",
+  bulwark: "Slow and tough: 2x the health of a Drifter, at 0.6x its speed.",
+  brute: "Average health and speed, but hits adjacent towers much harder than the others.",
+};
+const CODEX_TABS = [["towers", "Towers"], ["items", "Items"], ["enemies", "Enemies"]];
+const CODEX_WAVES = [1, 10, 20, 30];                                      // the waves the enemy tables show
+const ITEM_GROUPS = [["Stat boosters", () => Object.keys(STATS)], ["Dual boosters (rare)", () => Object.keys(DUALS)], ["Utility", () => ["crystal", "heal", "move", "wallremover", "docker"]]];
+let codexEl = null, codexTab = "towers";
+function cxIcon(S, draw) {                                                // a small canvas drawn on the 40px grid the strips use
+  const cv = document.createElement("canvas"); cv.width = S * dpr; cv.height = S * dpr; cv.style.cssText = `width:${S}px;height:${S}px;display:block;flex:none;`;
+  const cg = cv.getContext("2d"); cg.dpr = 0.25; cg.setTransform(dpr * S / 40, 0, 0, dpr * S / 40, 0, 0);
+  try { draw(cg); } catch (err) { /* an icon that fails to draw is just left empty */ }
+  return cv;
+}
+const cxHead = (t) => el("div", "", t, "cx-h");
+function cxCard(tint, icon, title, sub, ...body) {
+  const card = el("div", `--t:${tint};`, "", "cx-card"), top = el("div", "", "", "cx-top"), name = el("div", "", "", "cx-name");
+  name.append(el("div", "", title, "cx-title"));
+  if (sub) name.append(el("div", "", sub, "cx-sub"));
+  top.append(icon, name);
+  card.append(top, ...body.filter(Boolean));
+  return card;
+}
+const cxRow = (k, v) => { const r = el("div", "", "", "cx-kv"); r.append(el("span", "", k), el("span", "", String(v))); return r; };
+const towerIcon = (def, S) => cxIcon(S, (cg) => { cg.translate(20, 20); def.draw({ def, x: 0, y: 0, hue: def.hue ?? null, aim: 0, age: 1, flash: 0, cd: 0, range: 0 }, cg); drawCore(cg, def.hue ?? null, 1, 0); });
+const cxSample = (kind) => (kind === "crystal" ? { kind, hue: 215 } : { kind });          // the crystal needs a colour to be drawn
+const itemKindIcon = (kind, S) => cxIcon(S, (cg) => ITEMS[kind].draw(cxSample(kind), 20, 20, 0, 1.2, 1, cg));
+const enemyIcon = (def, S, hue = null) => cxIcon(S, (cg) => { cg.translate(20, 22); def.draw({ def, wave: 1, hue, viewHue: hue, age: 1, dist: 0, hp: 1, maxHp: 1, flash: 0, tags: {} }, cg); });
+function cxTower(def) {                                                   // the details panel for a tower
+  const body = [];
+  body.push(def.text ? towerText(def, noStats()) : el("div", "margin-top:6px;", def.desc ?? ""));
+  const extra = el("div", "", "", "cx-kvs");
+  for (const [k, v] of Object.entries(def.info ?? {})) extra.append(cxRow(k, v));
+  if (extra.childElementCount) body.push(extra);
+  const boost = new Set();                                                // which stats make this tower stronger
+  for (const by of Object.values(def.scale ?? {})) for (const k of Object.keys(by)) if (k in STATS) boost.add(k);
+  const chips = el("div", "", "", "cx-chips"); chips.append(el("span", "color:#7f8fb5;", "Boosted by"));
+  if (boost.size) for (const s of boost) chips.append(statSpan(s, STATS[s].name)); else chips.append(el("span", "color:#7f8fb5;", "nothing"));
+  body.push(chips);
+  const mu = matchupNode(def.hue ?? null); if (mu) body.push(mu);
+  const stats = el("div", "", "", "cx-kvs"); stats.append(cxRow("Cost", `${def.cost}g`), cxRow("Health", def.hp), cxRow("Rebuild time", `${def.respawn}s`));
+  body.push(stats);
+  return cxCard(hsl(def.hue ?? null), towerIcon(def, 56), def.name, `${cap(hueKey(def.hue ?? null))} set · tier ${def.tier ?? "?"}`, ...body);
+}
+function cxItem(kind) {
+  const def = ITEMS[kind], it = cxSample(kind), tint = def.tint(it);
+  return cxCard(hsl(tint ?? null), itemKindIcon(kind, 52), kind === "crystal" ? "Colour crystal" : def.name(it), def.rarity ? "Rare" : "Common",
+                el("div", "margin-top:6px;line-height:1.45;color:#c9d6f5;", def.desc));
+}
+function cxEnemy(def) {
+  const icons = el("div", "", "", "cx-hues");                              // the enemy in each of the colours it comes in
+  for (const h of [null, ...Object.values(PALETTE)]) icons.append(enemyIcon(def, 30, h));
+  const facts = el("div", "", "", "cx-kvs");
+  facts.append(cxRow("Speed", `${def.getSpeed(1).toFixed(2)} cells/s`), cxRow("Attack", `${def.attackDamage ?? 10} damage to adjacent towers, every ${ATTACK_TILES} tiles`),
+               cxRow("Damage to the nexus", `${NEXUS_HIT} when it gets through`), cxRow("Frequency", `${def.bagCopies ?? 1} of every ${ENEMIES.reduce((a, d) => a + (d.bagCopies ?? 1), 0)} waves`));
+  const tbl = document.createElement("table"); tbl.className = "st-tbl cx-tbl";
+  const hr = document.createElement("tr"); hr.append(el("th", "", "Wave"), el("th", "", "Count"), el("th", "", "Health each"), el("th", "", "Reward"), el("th", "", "Spawn gap"));
+  tbl.append(hr);
+  for (const w of CODEX_WAVES) {
+    const tr = document.createElement("tr");
+    tr.append(el("td", "", String(w)), el("td", "", String(def.getCount(w))), el("td", "", statFmt(def.getHP(w))), el("td", "", `${def.getReward(w)}g`), el("td", "", `${def.getSpawnInterval(w).toFixed(2)}s`));
+    tbl.append(tr);
+  }
+  const wrap = el("div", "", "", "st-scroll"); wrap.append(tbl);
+  return cxCard("#00e5ff", enemyIcon(def, 52), def.name, "Enemy", el("div", "margin-top:6px;line-height:1.45;color:#c9d6f5;", ENEMY_NOTES[def.id] ?? ""), icons, facts, wrap);
+}
+// What a tab lists: { id, group, name, tint, icon(size), detail() } in display order. Tiles on the left come from this, the panel on the right from detail().
+function codexEntries(tab) {
+  if (tab === "towers") {
+    const out = [];
+    for (const set of TOWER_SETS) for (const def of TOWERS.filter((d) => hueKey(d.hue ?? null) === set).sort((a, b) => (a.tier ?? 0) - (b.tier ?? 0)))
+      out.push({ id: def.id, group: `${cap(set)} towers`, name: def.name, tint: hsl(def.hue ?? null), icon: (S) => towerIcon(def, S), detail: () => cxTower(def) });
+    return out;
+  }
+  if (tab === "items") {
+    return ITEM_GROUPS.flatMap(([group, kinds]) => kinds().filter((k) => ITEMS[k]).map((k) => ({
+      id: k, group, name: k === "crystal" ? "Colour crystal" : ITEMS[k].name(cxSample(k)).replace(/ booster( \+\d+)?$/, ""), tint: hsl(ITEMS[k].tint(cxSample(k)) ?? null), icon: (S) => itemKindIcon(k, S), detail: () => cxItem(k) })));
+  }
+  return ENEMIES.map((def) => ({ id: def.id, group: "Enemies", name: def.name, tint: "#00e5ff", icon: (S) => enemyIcon(def, S), detail: () => cxEnemy(def) }));
+}
+const codexSel = {};                                                      // the selected entry of each tab, kept while the codex is closed
+function openCodex() {
+  if (codexEl) return;
+  ui.tipFor = null; tip.style.display = "none"; delete tip.dataset.k;
+  const box = el("div", "", "", "st-box cx-box"), head = el("div", "", "", "st-head");
+  const left = el("div", "", "", "cx-left"), right = el("div", "", "", "cx-right"), split = el("div", "", "", "cx-split");
+  const close = el("button", "", "Close", "nb"); close.type = "button"; close.onclick = closeCodex;
+  const tabs = el("div", "", "", "cx-tabs");
+  const show = (tab) => {
+    codexTab = tab;
+    const entries = codexEntries(tab), tiles = new Map();
+    const pick = (id) => {
+      const e = entries.find((x) => x.id === id) ?? entries[0];
+      codexSel[tab] = e.id;
+      for (const [k, b] of tiles) { b.classList.toggle("on", k === e.id); b.setAttribute("aria-pressed", k === e.id ? "true" : "false"); }
+      right.replaceChildren(e.detail()); right.scrollTop = 0;
+    };
+    left.replaceChildren();
+    let group = null, grid = null;
+    for (const e of entries) {
+      if (e.group !== group) { if (group !== null) left.append(cxHead("")); group = e.group; grid = el("div", "", "", "cx-tiles"); left.append(grid); }
+      const b = el("button", `--t:${e.tint};`, "", "cx-tile"); b.type = "button"; b.title = e.name;
+      b.append(e.icon(44), el("span", "", e.name));
+      b.onclick = () => pick(e.id);
+      tiles.set(e.id, b); grid.append(b);
+    }
+    left.scrollTop = 0;
+    pick(codexSel[tab]);
+    for (const b of tabs.children) { const on = b.dataset.tab === tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); }
+  };
+  for (const [id, label] of CODEX_TABS) {
+    const b = el("button", "", label, "nb cx-tab"); b.type = "button"; b.dataset.tab = id; b.setAttribute("role", "tab"); b.onclick = () => show(id); tabs.append(b);
+  }
+  head.append(tabs, close);
+  split.append(left, right);
+  box.append(head, split);
+  codexEl = el("div", "", "", "st-ov cx-ov"); codexEl.setAttribute("role", "dialog"); codexEl.setAttribute("aria-modal", "true"); codexEl.setAttribute("aria-label", "Codex");
+  codexEl.append(box);
+  codexEl.onkeydown = (ev) => { if (ev.code === "Escape") { ev.stopPropagation(); closeCodex(); } };
+  codexEl.onclick = (ev) => { if (ev.target === codexEl) closeCodex(); };
+  show(codexTab);
+  document.body.append(codexEl);
+  close.focus();
+}
+function closeCodex() { if (codexEl) { codexEl.remove(); codexEl = null; } }
+style.textContent += `
+  .cx-ov{z-index:95}
+  .cx-box{width:min(1040px,100%);height:min(100%,760px);border-radius:14px;background:#070a16;border-color:rgba(0,229,255,.35);box-shadow:0 18px 60px rgba(0,0,0,.6),0 0 0 1px rgba(0,229,255,.08)}
+  .cx-box .st-head{padding:0 20px 0 24px;gap:12px;flex-wrap:nowrap;align-items:stretch;border-bottom:1px solid rgba(255,255,255,.07)}
+  .cx-box .st-head>.nb:not(.cx-tab){align-self:center}
+  .cx-tabs{display:flex;gap:4px;flex:1;min-width:0;padding:0}
+  .cx-tab{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;box-shadow:none;padding:16px 16px 14px;font-weight:600;font-size:13px;letter-spacing:.02em;color:#7f8fb5;transition:color .15s,border-color .15s}
+  .cx-tab:hover{color:#c9d6f5}
+  .cx-tab.on{color:#00e5ff;border-bottom-color:#00e5ff;background:none;box-shadow:none}
+  .cx-split{display:flex;flex:1;min-height:0}
+  .cx-left{flex:3 1 0;min-width:0;overflow:auto;padding:22px 26px 32px}
+  .cx-right{flex:2 1 0;min-width:0;overflow:auto;padding:24px 26px 32px;border-left:1px solid rgba(255,255,255,.07);background:#060813}
+  .cx-left,.cx-right{scrollbar-width:thin;scrollbar-color:#22305c transparent}
+  .cx-h{height:1px;margin:26px 0 24px;background:rgba(255,255,255,.07)}
+  .cx-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:12px}
+  .cx-tile{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 6px 12px;min-width:0;font:inherit;color:#aab9de;cursor:pointer;background:#0a0f20;border:1px solid #18244a;border-radius:10px;transition:border-color .15s,background .15s,transform .12s,box-shadow .15s;touch-action:manipulation}
+  .cx-tile span{font-size:11.5px;font-weight:600;line-height:1.25;text-align:center;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-width:100%}
+  .cx-tile:hover{border-color:color-mix(in srgb,var(--t) 60%,#18244a);background:#0d1328;transform:translateY(-1px)}
+  .cx-tile:focus-visible{outline:2px solid #00e5ff;outline-offset:2px}
+  .cx-tile.on{border-color:var(--t);color:#fff;background:color-mix(in srgb,var(--t) 12%,#0a0f20);box-shadow:0 0 0 1px var(--t),0 6px 18px color-mix(in srgb,var(--t) 22%,transparent)}
+  .cx-card{min-width:0}
+  .cx-card>*:not(.cx-top){margin-top:22px!important}
+  .cx-top{display:flex;align-items:center;gap:16px}
+  .cx-top>canvas{box-sizing:content-box;padding:8px;border-radius:12px;background:color-mix(in srgb,var(--t) 10%,#060813);border:1px solid color-mix(in srgb,var(--t) 30%,#18244a)}
+  .cx-name{min-width:0}
+  .cx-title{font-weight:700;font-size:19px;line-height:1.2;color:#fff;letter-spacing:.01em}
+  .cx-sub{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--t);margin-top:5px}
+  .cx-card>div:not([class]){line-height:1.65!important;color:#bccaee!important;font-size:13px}
+  .cx-kvs{padding-top:14px;border-top:1px solid rgba(255,255,255,.07)}
+  .cx-kv{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:7px 0;font-size:12.5px}
+  .cx-kv+.cx-kv{border-top:1px solid rgba(255,255,255,.04)}
+  .cx-kv span:first-child{color:#7f8fb5}.cx-kv span:last-child{font-weight:600;color:#fff;text-align:right}
+  .cx-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding-top:14px;border-top:1px solid rgba(255,255,255,.07);font-size:12px}
+  .cx-hues{display:flex;gap:10px;padding-top:14px;border-top:1px solid rgba(255,255,255,.07)}
+  .cx-tbl{font-size:12px}
+  .cx-tbl th{padding:9px 12px;background:rgba(255,255,255,.04);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase}
+  .cx-tbl td{padding:9px 12px}
+  .cx-card .st-scroll{border:1px solid rgba(255,255,255,.07);border-radius:8px}
+  .cbtn.book svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  @media (max-width:640px){
+    .cx-box .st-head{padding:0 12px 0 14px}
+    .cx-split{flex-direction:column}
+    .cx-left{flex:1 1 0;padding:14px 14px 20px}
+    .cx-right{flex:1 1 0;border-left:0;border-top:1px solid rgba(255,255,255,.07);padding:16px 14px 24px}
+    .cx-tiles{grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:8px}
+    .cx-h{margin:18px 0 16px}
+  }
 `;
 
 /* ---- Main menu ----------------------------------------------------------
@@ -6094,7 +6495,16 @@ function mapThumb(rows) {
  * Until the map is beaten the icon is black and white with a lock; afterwards it is just the icon in colour, with no lock.
  * Each entry of a map's `unlocks` has a `type`; UNLOCK_TYPES says how that type is drawn: icon(entry) -> a picture, hue(entry) -> its colour, label(entry) -> a
  * name shown only once it is earned. A new kind of reward (anything that isn't a tower set) just adds a type here and uses it in MAPS. */
-const UNLOCK_TYPES = { towers: { icon: (u) => setIcon(u.set, 28), hue: (u) => SET_HUE[u.set], label: (u) => `${cap(u.set)} towers` } };
+function itemIcon(kind, S = 28) {                                    // an item's own badge, drawn like the Items strip does
+  const cv = document.createElement("canvas"); cv.width = S * dpr; cv.height = S * dpr;
+  const cg = cv.getContext("2d"); cg.setTransform(dpr, 0, 0, dpr, 0, 0);
+  try { ITEMS[kind].draw({ kind }, S / 2, S / 2, 0, 1.05, 1, cg); } catch (err) { /* an icon that fails to draw is just left empty */ }
+  return cv;
+}
+const UNLOCK_TYPES = {
+  towers: { icon: (u) => setIcon(u.set, 28), hue: (u) => SET_HUE[u.set], label: (u) => `${cap(u.set)} towers` },
+  item: { icon: (u) => itemIcon(u.kind, 28), hue: (u) => ITEMS[u.kind].tint({ kind: u.kind }), label: (u) => ITEMS[u.kind].name({ kind: u.kind }) },
+};
 const LOCK_SVG = '<svg viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7.5" rx="1.6"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke-width="1.7" stroke-linecap="round"/></svg>';
 function unlockIcons(def) {
   const box = el("div", "", "", "map-unlocks"), earned = isBeaten(def.id);
@@ -6166,7 +6576,7 @@ function setIcon(name, S = 56) {                                     // the set'
   const def = TOWERS.find((d) => d.hue === SET_HUE[name] && d.tier === 1), cv = document.createElement("canvas");
   cv.width = S * dpr; cv.height = S * dpr;
   const cg = cv.getContext("2d"); cg.dpr = 0.25; cg.setTransform(dpr * S / 40, 0, 0, dpr * S / 40, 0, 0); cg.translate(20, 20);
-  try { def.draw({ def, x: 0, y: 0, hue: def.hue ?? null, aim: 0, age: 1, flash: 0, cd: 0, range: 0, sockets: def.sockets ? Array(def.sockets).fill(null) : undefined }, cg); }
+  try { def.draw({ def, x: 0, y: 0, hue: def.hue ?? null, aim: 0, age: 1, flash: 0, cd: 0, range: 0, sockets: def.sockets ? Array(def.sockets).fill(null) : undefined }, cg); drawCore(cg, def.hue ?? null, 1, 0); }
   catch (err) { /* an icon that fails to draw is just left empty */ }
   return cv;
 }
@@ -6207,6 +6617,10 @@ function colorButtons() {
       };
       row.append(b);
     });
+    const book = el("button", "--c:#00e5ff;", "", "nb cbtn book");          // the fifth button: the codex
+    book.type = "button"; book.innerHTML = BOOK_SVG; book.title = "Codex: every tower, item and enemy"; book.setAttribute("aria-label", "Codex");
+    book.onclick = () => openCodex();
+    row.append(book);
   }
   if (swapSlot !== null && !colorRunOpen(swapSlot)) swapSlot = null;
   if (swapSlot !== null) { fillPanel(); panel.classList.add("open"); }      // redrawn while open: already open, no animation
@@ -6218,7 +6632,7 @@ function colorButtons() {
  * does is saved to storage (maps "beaten" by a code and the modifiers live in memory, and are gone after a reload), except RESET, which erases it all. */
 const TITLE_GAP = 500, EDITOR_URL = "./editor.html";
 let cheatOpen = false, cheatMsg = "", titleClicks = 0, lastTitleClick = 0;
-const BEAT_CODES = { BLOOD: 0, FROST: 1, SPARK: 2, GRASS: 3, MAGIC: 4 };       // beats map 1 .. 5
+const BEAT_CODES = { BLOOD: 0, FROST: 1, SPARK: 2, GRASS: 3, MAGIC: 4, STREET: 5 };       // beats map 1 .. 6 (STREET: Highway)
 function runCheat(raw) {
   const code = raw.trim().toUpperCase().replace(/\s+/g, " ");
   if (!code) return "";
@@ -6239,20 +6653,21 @@ function runCheat(raw) {
   }
   if (code === "UNLIMITED POWER") { CHEATS.power = true; return "Towers deal 100x damage."; }
   if (code === "GODLIKE") { CHEATS.godlike = true; return "The nexus takes no damage."; }
-  if (code === "NORMAL") { CHEATS.power = CHEATS.godlike = false; return "Modifiers reset."; }
+  if (code === "FREEDOM") { CHEATS.freedom = true; return "All towers are free."; }
+  if (code === "NORMAL") { CHEATS.power = CHEATS.godlike = CHEATS.freedom = false; return "Modifiers reset."; }
   return "Unknown code.";
 }
 function cheatBox() {
-  const box = el("div", "", "", "cheat"), inp = el("input", "", "", "cheat-in"), msg = el("div", "", cheatMsg, "cheat-msg");
+  const box = el("div", "", "", "cheat"), inp = el("input", "", "", "cheat-in");
   inp.type = "text"; inp.placeholder = "code"; inp.autocomplete = "off"; inp.spellcheck = false; inp.setAttribute("autocapitalize", "off"); inp.setAttribute("aria-label", "Code");
   inp.onkeydown = (ev) => {
     ev.stopPropagation();
-    if (ev.key === "Enter") { cheatMsg = runCheat(inp.value); msg.textContent = cheatMsg; inp.value = ""; refreshMenu(); }   // the box itself is left alone, so the phone keyboard stays up
+    if (ev.key === "Enter") { runCheat(inp.value); inp.value = ""; refreshMenu(); }   // the box itself is left alone, so the phone keyboard stays up
     else if (ev.key === "Escape") { cheatOpen = false; cheatMsg = ""; drawMenu(); }
   };
   const editor = el("a", "", "Open editor", "nb cheat-editor");      // a link styled as a button
   editor.href = EDITOR_URL;
-  box.append(inp, msg, editor);
+  box.append(inp, editor);
   return box;
 }
 let menuParts = null, drawnMobile = null;                    // the pieces of the open menu, and which layout it was drawn for
