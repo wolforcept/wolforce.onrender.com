@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<base href="/games/td/">>
+<base href="/games/td/">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title></title>
@@ -286,6 +286,14 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
         g.stroke();
       },
     },
+    thrown: {                                                            // marker: the Blue Freeze Ray has already thrown this enemy back, so it can't be thrown back again
+          draw(enemy, tag, g) {                                              // two small chevrons pointing back
+              g.strokeStyle = hsl(215, 0.9, 70); g.lineWidth = 1.4; g.lineCap = "round";
+              g.beginPath();
+              for (const x of [-1.6, 2.4]) { g.moveTo(x + 2, -3); g.lineTo(x - 1, 0); g.lineTo(x + 2, 3); }
+              g.stroke();
+          },
+      },
     rifted: {                                                            // marker: this enemy has already been thrown back once
           draw(enemy, tag, g) {                                              // dim portal pip
               g.strokeStyle = hsl(300, 0.7, 60); g.lineWidth = 1.5;
@@ -369,7 +377,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
                       if (d < bd) { bd = d; best = e; }
                   }
                   self.target = best;
-                  if (!best) { world.burst(self.x, self.y, self.hue, 5, 90); self.dead = true; return; }
+                  if (!best) { world.count("fizzles"); world.burst(self.x, self.y, self.hue, 5, 90); self.dead = true; return; }
               }
               const t = self.target;
               const dx = t.x - self.x, dy = t.y - self.y, d = Math.hypot(dx, dy);
@@ -566,7 +574,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
                   world.spark(self.ex + Math.cos(a) * r, self.ey + Math.sin(a) * r, self.hue, { speed: 14, max: 0.5, size: 2, angle: -Math.PI / 2 });
               }
               for (const e of world.enemiesInRange(self.ex, self.ey, self.radius)) {
-                  world.damage(e, self.dps * dt, self.hue);
+                  world.damage(e, self.dps * dt, self.hue, { dot: true });
                   const c = world.getTag(e, "corrode");
                   world.setTag(e, { type: "corrode", amount: Math.min(5, (c?.amount ?? 0) + 1.5 * dt) });
               }
@@ -816,7 +824,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           step({ dt, self, world }) {
               self.life += dt;
               const t = self.target;
-              if (self.life > 4 || !t || t.dead) { self.dead = true; onEnd?.(); return; }
+              if (self.life > 4 || !t || t.dead) { world.count("fizzles"); self.dead = true; onEnd?.(); return; }
               self.speed = Math.min(400, self.speed + 220 * dt);                    // slow at first, then speeds up
               const dx = t.x - self.x, dy = t.y - self.y, d = Math.hypot(dx, dy), move = self.speed * dt;
               self.angle = Math.atan2(dy, dx);
@@ -884,7 +892,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
                   world.damage(t, self.damage, self.hue);                      // single target: the shockwave only heals, it never hurts other enemies
                   for (const tw of world.towers) {
                       if (tw.state !== "alive" || tw.hp >= tw.maxHp || Math.hypot(tw.x - self.x, tw.y - self.y) > self.radius) continue;
-                      tw.hp = Math.min(tw.maxHp, tw.hp + self.heal);
+                      world.healTower(tw, self.heal);
                       world.text(tw.x, tw.y - 20, "+" + Math.round(self.heal), { color: hsl(self.hue, 1, 70), size: 11 });
                       world.burst(tw.x, tw.y, self.hue, 5, 70);
                   }
@@ -945,13 +953,16 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       /* ---- 0. Missile ------------------------------------------------- */
       {
           id: "missile",
-          tier: 1,                                                          // respawn speed class: higher tiers respawn faster
+          tier: 1,                                                          // position in its colour set (1-3)
           name: "Red Missile Launcher",
           cost: 50,
+          hp: 625,                                                            // tower health
+          respawn: 10,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
           hue: 0,
           baseStats: { range: 4.5, rate: 1.0, damage: 30, radius: 1.2 },     // range & radius in cells, rate in shots/s
-          scale: { damage: { power: 0.3 }, rate: { speed: 1 }, range: { tech: 0.02 }, radius: { energy: 0.008 } },
+          scale: { damage: { power: 0.3 }, rate: { speed: 1, mode: "rate" }, range: { tech: 0.02 }, radius: { energy: 0.008 } },
           text: ["Fires a homing missile that deals {damage} damage to every enemy within {radius} cells of the impact.", "Cooldown {rate:cd} · Range {range} cells"],
+          onDeath({ self }) { self.cd = 0; self.flash = 0; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
               const s = self.def.baseStats;
               self.cd = (self.cd ?? 0) - dt;
@@ -962,6 +973,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               for (const e of targets) if (e.dist > t.dist) t = e;
               self.aim = Math.atan2(t.y - self.y, t.x - self.x);
               if (self.cd <= 0) {
+                  world.count("shots");
                   world.spawn(makeMissile(self.x, self.y, t, self.hue, s.damage, s.radius * world.cell));
                   world.burst(self.x + Math.cos(self.aim) * 16, self.y + Math.sin(self.aim) * 16, self.hue, 4, 110);
                   self.flash = 0.12;
@@ -991,22 +1003,26 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       /* ---- Red tier 2: Laser ------------------------------------------ */
       {
           id: "laser",
-          tier: 2,                                                          // respawn speed class: higher tiers respawn faster
+          tier: 2,                                                          // position in its colour set (1-3)
           name: "Red Laser",
           cost: 400,
+          hp: 625,                                                            // tower health
+          respawn: 7,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
           hue: 0,
           baseStats: { range: 5.5, dps: 40, duration: 1, recharge: 3, width: 6, burn: 8, burnTime: 4 },   // range in cells, dps while the beam is on, burn = dps of the debuff
-          scale: { dps: { power: 0.4 }, recharge: { speed: 1 }, burn: { tech: 0.1 }, duration: { energy: 0.01 } },
+          scale: { dps: { power: 0.4 }, recharge: { speed: 1, mode: "haste" }, burn: { tech: 0.1 }, duration: { energy: 0.01 } },
           text: ["Fires a beam in a locked direction for {duration:s}, dealing {dps} damage per second to every enemy in the line and burning them for {burn} damage per second for {burnTime:s}.", "Cooldown {recharge:s} · Range {range} cells"],
+          onDeath({ self }) { self.firing = 0; self.cool = 0; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
               const s = self.def.baseStats;
               self.age = (self.age ?? 0) + dt;
               self.aim = self.aim ?? 0;
               if ((self.firing ?? 0) > 0) {                                // beam on: direction is locked, everything on the line is hit
+                  world.count("activeTime", dt);
                   const cos = Math.cos(self.aim), sin = Math.sin(self.aim);
                   const ex = self.x + cos * self.range, ey = self.y + sin * self.range;
                   for (const e of world.enemiesInLine(self.x, self.y, ex, ey, s.width)) {
-                      world.damage(e, s.dps * dt, self.hue);
+                      world.damage(e, s.dps * dt, self.hue, { dot: true });
                       world.setTag(e, { type: "sear", amount: s.burnTime, dps: s.burn });
                   }
                   if (Math.random() < dt * 40) {                           // sparks flying off the beam
@@ -1022,6 +1038,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               if (!t) return;
               self.aim = Math.atan2(t.y - self.y, t.x - self.x);
               self.firing = s.duration;
+              world.count("beams");
               world.ring(self.x, self.y, self.hue, 40, 0.3, 3);
           },
           draw(tower, g) {
@@ -1078,13 +1095,16 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       /* ---- Red tier 3: Sniper ----------------------------------------- */
       {
           id: "sniper",
-          tier: 3,                                                          // respawn speed class: higher tiers respawn faster
+          tier: 3,                                                          // position in its colour set (1-3)
           name: "Red Sniper",
           cost: 2400,
+          hp: 625,                                                            // tower health
+          respawn: 4,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
           hue: 0,
           baseStats: { range: 9, damage: 100, focus: 1.5, reload: 2.5 },      // range in cells, focus/reload in seconds
-          scale: { damage: { power: 1.2, energy: 0.3 }, reload: { speed: 1 }, focus: { speed: 0.5 }, range: { tech: 0.05 } },
+          scale: { damage: { power: 1.2, energy: 0.3 }, reload: { speed: 1, mode: "haste" }, focus: { speed: 0.5, mode: "haste" }, range: { tech: 0.05 } },
           text: ["Takes aim at the toughest enemy for {focus:s}, then deals {damage} damage with each shot while it stays on that target.", "Cooldown {reload:s} · Range {range} cells"],
+          onDeath({ self }) { self.reload = 0; self.focus = 0; self.flash = 0; self.focusOn = null; self.sight = null; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
               const s = self.def.baseStats;
               self.reload = Math.max(0, (self.reload ?? 0) - dt);            // reload timer (between shots)
@@ -1105,6 +1125,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               if (self.reload <= 0) {                                        // focused + loaded: shoot, keep the focus
                   self.reload = s.reload;
                   const mx = self.x + Math.cos(self.aim) * 26, my = self.y + Math.sin(self.aim) * 26;
+                  world.count("shots");
                   world.damage(t, s.damage, self.hue);
                   world.spawn(makeTracer(mx, my, t.x, t.y, self.hue, 0.22, 3.5));
                   world.burst(t.x, t.y, self.hue, 8, 170);
@@ -1183,18 +1204,22 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       /* ---- Blue tier 1: Frost Pulse ----------------------------------- */
       {
           id: "frostpulse",
-          tier: 1,                                                          // respawn speed class: higher tiers respawn faster
+          tier: 1,                                                          // position in its colour set (1-3)
           name: "Blue Frost Pulse",
           cost: 75,
+          hp: 1250,                                                            // tower health
+          respawn: 10,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
           hue: 215,
           baseStats: { range: 2.2, dps: 6, slow: 0.4, slowTime: 5 },                 // range in cells, dps = continuous damage, slow = speed removed, slowTime in seconds
-          scale: { dps: { power: 0.06 }, slow: { speed: 0.002 }, range: { tech: 0.01 }, slowTime: { energy: 0.1 } },
+          scale: { dps: { power: 0.06 }, slow: { speed: 0.002, cap: 0.8 }, range: { tech: 0.01 }, slowTime: { energy: 0.1 } },
           text: ["Constantly deals {dps} damage per second to every enemy in range and slows them by {slow:%} for {slowTime:s}.", "Range {range} cells"],
           step({ dt, self, world }) {
               const s = self.def.baseStats;
               self.age = (self.age ?? 0) + dt;
-              for (const e of world.enemiesInRange(self.x, self.y, self.range)) {   // continuous: every frame, no attack cycle
-                  world.damage(e, s.dps * dt, self.hue);
+              const aura = world.enemiesInRange(self.x, self.y, self.range);
+              if (aura.length) world.count("activeTime", dt);
+              for (const e of aura) {   // continuous: every frame, no attack cycle
+                  world.damage(e, s.dps * dt, self.hue, { noFlash: true });     // no hit flash: damage every frame would keep the enemy white
                   world.setTag(e, { type: "slow", amount: s.slowTime, factor: s.slow });   // keeps the long slow topped up
                   if (Math.random() < dt * 3) world.spark(e.x, e.y, self.hue, { speed: 20, max: 0.4, size: 1.6 });
               }
@@ -1231,13 +1256,16 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       /* ---- Blue tier 2: Cryo Volley (custom design, not in the design doc) ---- */
       {
           id: "cryovolley",
-          tier: 2,                                                          // respawn speed class: higher tiers respawn faster
+          tier: 2,                                                          // position in its colour set (1-3)
           name: "Blue Cryo Volley",
           cost: 300,
+          hp: 1250,                                                            // tower health
+          respawn: 7,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
           hue: 215,
           baseStats: { range: 3.2, rate: 15, damage: 2, freezeChancePerStack: 0.05, freezeTime: 2, frozenBonus: 2 },   // range in cells, rate in shots/s, freezeChancePerStack = freeze chance per existing frost stack (per hit), freezeTime in seconds, frozenBonus = damage multiplier on frozen enemies
-          scale: { damage: { power: 0.02 }, rate: { speed: 1 }, freezeChancePerStack: { tech: 0.0005 }, freezeTime: { energy: 0.02 } },
+          scale: { damage: { power: 0.02 }, rate: { speed: 1, mode: "rate" }, freezeChancePerStack: { tech: 0.0005 }, freezeTime: { energy: 0.02 } },
           text: ["Throws {rate} ice shards per second, each dealing {damage} damage and adding a frost stack.", "Each hit has a {freezeChancePerStack:%} chance per existing stack to freeze for {freezeTime:s}. Frozen enemies take {frozenBonus}x damage from it.", "Range {range} cells"],
+          onDeath({ self }) { self.cd = 0; self.flash = 0; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
               const s = self.def.baseStats;
               self.age = (self.age ?? 0) + dt;
@@ -1265,6 +1293,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
                   } else world.setTag(e, { type: "frost", amount: have + 1 });
               };
               self.busy.add(target);
+              world.count("shots");
               world.spawn(makeIceShard(self.x, self.y, target, self.hue, hit, () => self.busy.delete(target)));   // one small ice shard
           },
           draw(tower, g) {
@@ -1304,39 +1333,58 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       /* ---- Blue tier 3: Freeze Ray (custom design, not in the design doc) ---- */
       {
           id: "freezeray",
-          tier: 3,                                                          // respawn speed class: higher tiers respawn faster
+          tier: 3,                                                          // position in its colour set (1-3)
           name: "Blue Freeze Ray",
           cost: 1800,
+          hp: 1250,                                                            // tower health
+          respawn: 4,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
           hue: 215,
           baseStats: { range: 5, dps: 12, focusTime: 3, maxSlow: 0.8, pushBack: 10 },   // range in cells, dps = ray damage, focusTime in seconds, maxSlow = speed removed at full focus, pushBack in tiles
-          scale: { dps: { power: 0.12 }, focusTime: { speed: 1 }, maxSlow: { tech: 0.001 }, pushBack: { energy: 0.1 } },
-          text: ["Locks a ray on the leading enemy, dealing {dps} damage per second and slowing it by up to {maxSlow:%}.", "After {focusTime:s} of focus it throws the enemy {pushBack} tiles back along the path.", "Range {range} cells"],
+          scale: { dps: { power: 0.12 }, focusTime: { speed: 1, mode: "haste" }, maxSlow: { tech: 0.001, cap: 0.95 }, pushBack: { energy: 0.1 } },
+          text: ["Locks a ray on the leading enemy, dealing {dps} damage per second and slowing it by up to {maxSlow:%}.", "After {focusTime:s} of focus it throws the enemy {pushBack} tiles back along the path. An enemy can only be thrown back once.", "Range {range} cells"],
+          onDeath({ self }) { self.focus = 0; self.focusOn = null; self.beam = null; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
               const s = self.def.baseStats;
               self.age = (self.age ?? 0) + dt;
               self.focus = self.focus ?? 0;
               let t = self.focusOn;
               const ok = (e) => e && !e.dead && Math.hypot(e.x - self.x, e.y - self.y) <= self.range;
+              const isThrown = (e) => !!world.getTag(e, "thrown");
+              const pickFresh = () => {                                    // the leading enemy in range that hasn't been thrown yet; if all of them have, the leading one
+                  let fresh = null, any = null;
+                  for (const e of world.enemiesInRange(self.x, self.y, self.range)) {
+                      if (!any || e.dist > any.dist) any = e;
+                      if (!isThrown(e) && (!fresh || e.dist > fresh.dist)) fresh = e;
+                  }
+                  return fresh ?? any;
+              };
+              if (ok(t) && isThrown(t)) { const f = pickFresh(); if (f && !isThrown(f)) { t = null; } }   // a better (unthrown) target showed up: switch to it
               if (!ok(t)) {                                                // lost it (dead / out of range / thrown away): pick a new one, focus restarts
-                  t = world.pickTarget(self.x, self.y, self.range, "first");
+                  t = pickFresh();
                   self.focusOn = t; self.focus = 0; self.beam = null;
                   if (!t) return;
+                  world.count("beams");                                  // a new lock-on
               }
               self.aim = Math.atan2(t.y - self.y, t.x - self.x);
               self.beam = { dx: t.x - self.x, dy: t.y - self.y };
               self.focus += dt;
               const k = Math.min(1, self.focus / s.focusTime);
-              world.damage(t, s.dps * dt, self.hue);                       // continuous damage
+              world.count("activeTime", dt);
+              world.damage(t, s.dps * dt, self.hue, { dot: true });        // continuous damage
               if (t.dead) { self.focusOn = null; self.beam = null; return; }
               world.setTag(t, { type: "deepfreeze", amount: 0.4, factor: s.maxSlow * k });   // slows more the longer the focus
               if (Math.random() < dt * (10 + 40 * k)) world.spark(t.x, t.y, self.hue, { speed: 30 + 40 * k, max: 0.35, size: 1.8 });
-              if (self.focus >= s.focusTime) {                             // full focus: throw it back along the path
+              if (self.focus >= s.focusTime && isThrown(t)) {              // already thrown once: no second throw, the ray just keeps on slowing and hurting it
+                  self.focus = s.focusTime;
+              } else if (self.focus >= s.focusTime) {                      // full focus: throw it back along the path
                   world.burst(t.x, t.y, self.hue, 14, 180);
                   world.ring(t.x, t.y, self.hue, 34, 0.4, 3);
                   world.pushBack(t, s.pushBack * world.cell);
                   world.burst(t.x, t.y, self.hue, 10, 140);
                   world.ring(t.x, t.y, self.hue, 26, 0.4, 2.5);
+                  world.count("throwbacks");
                   world.text(t.x, t.y - 16, "THROWN BACK", { color: hsl(self.hue, 1, 75), size: 12 });
+                  world.setTag(t, { type: "thrown", amount: 1 });             // it can't be thrown back again
                   self.focusOn = null; self.focus = 0; self.beam = null;
               }
           },
@@ -1375,13 +1423,16 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       /* ---- Yellow tier A: Chain Lightning ----------------------------- */
       {
           id: "chainlightning",
-          tier: 1,                                                          // respawn speed class: higher tiers respawn faster
+          tier: 1,                                                          // position in its colour set (1-3)
           name: "Yellow Chain Lightning",
           cost: 90,
+          hp: 625,                                                            // tower health
+          respawn: 10,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
           hue: 55,
           baseStats: { range: 4, rate: 0.9, damage: 14, chains: 3, jump: 2.2, falloff: 0.85, shock: 0.25, shockTime: 4 },   // range & jump in cells, shock = extra damage taken, shockTime in seconds
-          scale: { damage: { power: 0.14 }, rate: { speed: 1 }, chains: { tech: 0.05 }, shock: { energy: 0.002 } },
+          scale: { damage: { power: 0.14 }, rate: { speed: 1, mode: "rate" }, chains: { tech: 0.05, mode: "count" }, shock: { energy: 0.002 } },
           text: ["Strikes up to {chains} enemies, jumping up to {jump} cells. The first takes {damage} damage and each jump deals {falloff:%} of the one before.", "Enemies hit take {shock:%} more damage for {shockTime:s}.", "Cooldown {rate:cd} · Range {range} cells"],
+          onDeath({ self }) { self.cd = 0; self.flash = 0; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
               const s = self.def.baseStats;
               self.cd = (self.cd ?? 0) - dt;
@@ -1416,6 +1467,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
                   if (!e.dead) world.setTag(e, { type: "shock", amount: s.shockTime, bonus: s.shock });   // applied after the hit, so a strike never boosts itself
                   dmg *= s.falloff;
               }
+              world.count("shots"); world.count("chainJumps", hit.length - 1);
               world.spawn(makeBolt(pts, self.hue));
               for (const p of pts.slice(1)) world.burst(p.x, p.y, self.hue, 5, 110);
           },
@@ -1452,15 +1504,18 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       /* ---- Yellow tier 2: Siphon -------------------------------------- */
       {
           id: "siphon",
-          tier: 2,                                                          // respawn speed class: higher tiers respawn faster
+          tier: 2,                                                          // position in its colour set (1-3)
           name: "Yellow Siphon",
           cost: 250,
+          hp: 625,                                                            // tower health
+          respawn: 7,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
           hue: 55,
           baseStats: { range: 3, drain: 6, targets: 2, charge: 90 },       // range in cells; drain = HP/s per target; targets = enemies drained at once; charge = HP that must be drained to fill the gauge
-          scale: { drain: { power: 0.05, speed: 0.04 }, targets: { tech: 0.05 }, charge: { energy: 0.6 } },
+          scale: { drain: { power: 0.05, speed: 0.04 }, targets: { tech: 0.05, mode: "count" }, charge: { energy: 0.6, mode: "haste" } },
           text: ["Drains {drain} health per second from up to {targets} enemies.", `Every {charge} health drained pays out ${SIPHON_PAYOUT.min}-${SIPHON_PAYOUT.max} coins worth ${SIPHON_PAYOUT.value}g each.`, "Range {range} cells"],
           info: { Payout: `${SIPHON_PAYOUT.min}-${SIPHON_PAYOUT.max} coins x ${SIPHON_PAYOUT.value}g` },
           status: (t) => `gauge ${Math.round((t.charge ?? 0) * 100)}%`,    // shown in the selected-tower panel
+          onDeath({ self }) { self.charge = 0; self.flash = 0; self.links = null; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
               const s = self.def.baseStats, p = SIPHON_PAYOUT;
               self.age = (self.age ?? 0) + dt;
@@ -1470,9 +1525,10 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               const near = world.enemiesInRange(self.x, self.y, self.range).sort((a, b) => b.dist - a.dist).slice(0, s.targets);   // front-most first
               self.links = near;                                           // read by draw() for the drain beams
               let drained = 0;
+              if (near.length) world.count("activeTime", dt);
               for (const e of near) {
                   const before = e.hp;
-                  world.damage(e, s.drain * dt, self.hue);                 // the colour rule applies; only HP actually lost fills the gauge
+                  world.damage(e, s.drain * dt, self.hue, { dot: true });  // the colour rule applies; only HP actually lost fills the gauge
                   drained += Math.max(0, before - Math.max(0, e.hp));
               }
               if (near.length && self.mote <= 0) {
@@ -1484,6 +1540,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
                   self.charge -= 1;
                   const n = p.min + Math.floor(Math.random() * (p.max - p.min + 1));
                   world.dropCoins(self.x, self.y, n, p.value);
+                  world.count("payouts"); world.count("coinsDropped", n);
                   self.flash = 0.35;
                   world.ring(self.x, self.y, self.hue, 36, 0.45, 3);
                   world.burst(self.x, self.y, self.hue, 14, 160);
@@ -1535,15 +1592,18 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       /* ---- Yellow tier 3: Devourer ------------------------------------ */
       {
           id: "devourer",
-          tier: 3,                                                          // respawn speed class: higher tiers respawn faster
+          tier: 3,                                                          // position in its colour set (1-3)
           name: "Yellow Devourer",
           cost: 2000,
+          hp: 625,                                                            // tower health
+          respawn: 4,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
           hue: 55,
           baseStats: { range: 4, damage: 100, chew: 25, reload: 1.2 },     // range in cells; damage = what it deals to the grabbed enemy (colour rule applies); chew = enemy HP chewed per second; reload = shortest possible reload (s)
-          scale: { damage: { power: 1, tech: 0.5 }, reload: { speed: 1 }, range: { tech: 0.03 }, chew: { energy: 0.25 } },
+          scale: { damage: { power: 1, tech: 0.5 }, reload: { speed: 1, mode: "haste" }, range: { tech: 0.03 }, chew: { energy: 0.25 } },
           text: ["Grabs the leading enemy, killing it at once and dealing {damage} damage to the meal.", "It then chews what health is left at {chew} per second before it can grab again.", "Minimum cooldown {reload:s} · Range {range} cells"],
           info: { Reload: "(enemy HP - damage) / chew" },
           status: (t) => t.hold ? `chewing ${Math.round(100 * (t.hold.chewT / t.hold.chewDur))}%` : t.arm ? "grabbing" : "ready",
+          onDeath({ self }) { self.flash = 0; if (self.arm?.snap) self.hold = self.arm.snap; self.arm = null; },   // the arm is dropped, but the meal (chewing or being reeled in) is kept and carries on after the respawn
           step({ dt, self, world }) {
               const s = self.def.baseStats;
               self.age = (self.age ?? 0) + dt;
@@ -1551,6 +1611,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               if (self.hold) {                                             // chewing: the meal shrinks, nothing else happens until it is gone
                   const h = self.hold;
                   h.chewT += dt; h.dist += dt * 25;
+                  world.count("activeTime", dt);
                   h.hp = Math.max(0, h.startHp * (1 - h.chewT / h.chewDur));
                   if (Math.random() < dt * 6) world.spark(self.x, self.y + 6, self.hue, { speed: 45, max: 0.35, size: 2 });
                   if (h.chewT >= h.chewDur) {
@@ -1562,7 +1623,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               const a = self.arm;
               if (a) {
                   const tx = a.phase === "out" && a.target && !a.target.dead ? a.target.x : a.phase === "out" ? null : self.x;
-                  if (a.phase === "out" && tx == null) a.phase = "in";      // the target died on the way: reel the empty arm back in
+                  if (a.phase === "out" && tx == null) { a.phase = "in"; world.count("fizzles"); }      // the target died on the way: reel the empty arm back in
                   if (a.phase === "out") {
                       const t = a.target, dx = t.x - a.x, dy = t.y - a.y, d = Math.hypot(dx, dy), mv = 900 * dt;
                       self.aim = Math.atan2(t.y - self.y, t.x - self.x);
@@ -1571,7 +1632,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
                           a.snap = { def: t.def, wave: t.wave, hue: t.hue, viewHue: world.enemyHue(t), age: 1, dist: t.dist, flash: 0, tags: {},
                                      hp: remain, startHp: remain, maxHp: t.maxHp, chewT: 0, chewDur: Math.max(s.reload, remain / s.chew) };
                           a.x = t.x; a.y = t.y; a.phase = "in";
-                          world.damage(t, 1e12, self.hue, { ignoreColor: true, silent: true });
+                          world.damage(t, 1e12, self.hue, { ignoreColor: true, silent: true, bite: s.damage * mult });   // bite: only the listed damage counts as damage, the health taken beyond it as "devoured"
                           world.ring(a.x, a.y, self.hue, 26, 0.3, 3); world.burst(a.x, a.y, self.hue, 8, 140);
                           self.flash = 0.2;
                       } else { a.x += (dx / d) * mv; a.y += (dy / d) * mv; }
@@ -1589,6 +1650,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               if (!t) return;
               self.aim = Math.atan2(t.y - self.y, t.x - self.x);
               self.arm = { phase: "out", target: t, x: self.x, y: self.y, snap: null };
+              world.count("shots");
           },
           draw(tower, g) {
               const c = hsl(tower.hue), age = tower.age ?? 0, h = tower.hold, a = tower.arm, fl = tower.flash ?? 0;
@@ -1638,15 +1700,18 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       /* ---- Green tier 1: Mender --------------------------------------- */
       {
           id: "mender",
-          tier: 1,                                                          // respawn speed class: higher tiers respawn faster
+          tier: 1,                                                          // position in its colour set (1-3)
           name: "Green Mender",
           cost: 120,
+          hp: 2500,                                                            // tower health
+          respawn: 10,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
           hue: 130,
           baseStats: { range: 4, dps: 30, capacity: 240, heal: 60 },       // range in cells; dps on enemies; capacity = HP of damage that fills the buffer; heal = buffer drained per second (so a discharge lasts capacity/heal seconds)
-          scale: { dps: { power: 0.3 }, capacity: { speed: 0.8 }, range: { tech: 0.03 }, heal: { energy: 0.6 } },
+          scale: { dps: { power: 0.3 }, capacity: { speed: 0.8, mode: "haste" }, range: { tech: 0.03 }, heal: { energy: 0.6 } },
           text: ["Beams an enemy for {dps} damage per second. After dealing {capacity} damage, it pours the charge into the most damaged tower in range, fully repairing it.", "The charge drains at {heal} per second, then it attacks again.", "Range {range} cells"],
           info: { Mode: "attack, then heal" },
           status: (t) => `${t.healing ? "discharging" : "charging"} ${Math.round((t.buf ?? 0) * 100)}%`,   // shown in the selected-tower panel
+          onDeath({ self }) { self.buf = 0; self.healing = false; self.healTarget = null; self.beamTo = null; self.healBeam = false; },   // drop whatever it was in the middle of
           step({ dt, self, world }) {
               const s = self.def.baseStats;
               self.age = (self.age ?? 0) + dt;
@@ -1655,7 +1720,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               self.healBeam = false;
               // Pendulum: it must swing all the way to each side. It only attacks until the buffer is full, then only heals until the buffer is empty.
               if (self.healing && self.buf <= 0) { self.healing = false; self.buf = 0; self.healTarget = null; world.ring(self.x, self.y, self.hue, 34, 0.4, 3); }
-              if (!self.healing && self.buf >= 1) { self.healing = true; self.buf = 1; world.ring(self.x, self.y, self.hue, 44, 0.5, 4); }
+              if (!self.healing && self.buf >= 1) { world.count("discharges"); self.healing = true; self.buf = 1; world.ring(self.x, self.y, self.hue, 44, 0.5, 4); }
               if (self.healing) {                                          // discharging: the whole buffer goes into ONE tower, which ends at full health
                   const ok = (tw) => tw && tw !== self && tw.state === "alive" && world.towers.includes(tw) && Math.hypot(tw.x - self.x, tw.y - self.y) <= self.range;
                   if (!ok(self.healTarget)) {                              // lock on: the most damaged friendly tower in range (any friendly tower if none is hurt)
@@ -1671,19 +1736,21 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
                   const give = Math.min(s.heal * dt, self.buf * s.capacity), share = self.buf > 0 ? give / (self.buf * s.capacity) : 1;   // share of what is left in the buffer
                   const tw = self.healTarget;
                   if (tw) {
-                      tw.hp += (tw.maxHp - tw.hp) * share;                 // the last drop of the buffer brings it to exactly max health
+                      world.healTower(tw, (tw.maxHp - tw.hp) * share);     // the last drop of the buffer brings it to exactly max health
+                      world.count("activeTime", dt);
                       self.beamTo = { dx: tw.x - self.x, dy: tw.y - self.y }; self.healBeam = true;
                       if (Math.random() < dt * 20) world.spark(tw.x, tw.y, self.hue, { speed: 40, max: 0.4, size: 2 });
                   }
                   self.buf = Math.max(0, self.buf - give / s.capacity);
-                  if (self.buf <= 0 && tw) tw.hp = tw.maxHp;
+                  if (self.buf <= 0 && tw) world.healTower(tw, tw.maxHp - tw.hp);
                   return;
               }
               const t = world.pickTarget(self.x, self.y, self.range, "first");   // charging: attack enemies
               if (!t) return;
               self.aim = Math.atan2(t.y - self.y, t.x - self.x);
               const before = t.hp;
-              world.damage(t, s.dps * dt, self.hue);                       // the colour rule applies; only HP actually lost fills the buffer
+              world.damage(t, s.dps * dt, self.hue, { dot: true });        // the colour rule applies; only HP actually lost fills the buffer
+              world.count("activeTime", dt);
               self.buf = Math.min(1, self.buf + Math.max(0, before - Math.max(0, t.hp)) / s.capacity);
               self.beamTo = { dx: t.x - self.x, dy: t.y - self.y };
               if (Math.random() < dt * 25) world.spark(t.x, t.y, self.hue, { speed: 50, max: 0.3, size: 2 });
@@ -1730,13 +1797,16 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       /* ---- Green tier 2: Pulse Cannon --------------------------------- */
       {
           id: "pulsecannon",
-          tier: 2,                                                          // respawn speed class: higher tiers respawn faster
+          tier: 2,                                                          // position in its colour set (1-3)
           name: "Green Pulse Cannon",
           cost: 350,
+          hp: 2500,                                                            // tower health
+          respawn: 7,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
           hue: 130,
           baseStats: { range: 4.5, rate: 0.5, damage: 70, radius: 1.5, heal: 25 },   // range & radius in cells, rate in shots/s; damage hits the target only; heal = HP given to each tower in the shockwave
-          scale: { damage: { power: 0.7 }, rate: { speed: 1 }, radius: { tech: 0.01 }, heal: { energy: 0.25 } },
+          scale: { damage: { power: 0.7 }, rate: { speed: 1, mode: "rate" }, radius: { tech: 0.01 }, heal: { energy: 0.25 } },
           text: ["Fires a shell that deals {damage} damage to its target and releases a shockwave of radius {radius} cells that heals towers for {heal}.", "Cooldown {rate:cd} · Range {range} cells"],
+          onDeath({ self }) { self.cd = 0; self.flash = 0; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
               const s = self.def.baseStats;
               self.cd = (self.cd ?? 0) - dt;
@@ -1748,6 +1818,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               for (const e of targets) if (e.dist > t.dist) t = e;
               self.aim = Math.atan2(t.y - self.y, t.x - self.x);
               if (self.cd <= 0) {
+                  world.count("shots");
                   world.spawn(makeShockShell(self.x + Math.cos(self.aim) * 16, self.y + Math.sin(self.aim) * 16, t, self.hue, s.damage, s.radius * world.cell, s.heal));
                   world.burst(self.x + Math.cos(self.aim) * 18, self.y + Math.sin(self.aim) * 18, self.hue, 5, 110);
                   self.flash = 0.14;
@@ -1786,18 +1857,22 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       /* ---- Green tier 3: Thornback ------------------------------------ */
       {
           id: "thornback",
-          tier: 3,                                                          // respawn speed class: higher tiers respawn faster
+          tier: 3,                                                          // position in its colour set (1-3)
           name: "Green Thornback",
           cost: 3000,
+          hp: 2500,                                                            // tower health
+          respawn: 4,                                                       // seconds to rebuild after being destroyed (a wave ending cuts it short)
           hue: 130,
           baseStats: { range: 1.3, rate: 0.75, damage: 120, radius: 0.55 },  // range & radius in cells (range = just the adjacent squares), rate in volleys/s; damage is per spike, 3 spikes per volley
-          scale: { damage: { power: 1.2 }, rate: { speed: 1 }, radius: { tech: 0.004 }, armor: { energy: 1 } },
-          text: ["Sends out 3 spikes in a line, each dealing {damage} damage within {radius} cells.", "Has {armor} armor. When destroyed, it heals the nexus by 1.", "Cooldown {rate:cd} · Range {range} cells"],
+          scale: { damage: { power: 1.2 }, rate: { speed: 1, mode: "rate" }, radius: { tech: 0.004 }, armor: { energy: 1 } },
+          text: ["Sends out 3 spikes in a line, each dealing {damage} damage within {radius} cells.", "Has {armor:pt} armor. When destroyed, it heals the nexus by 1.", "Cooldown {rate:cd} · Range {range} cells"],
           info: { Spikes: "3 per volley", "On destruction": "heals the nexus by 1" },
-          onDeath() {
-              world.nexusHp = Math.min(NEXUS_HP, world.nexusHp + 1);
-              world.ring(gatePt.x, gatePt.y, 130, 44, 0.6, 3); world.burst(gatePt.x, gatePt.y, 130, 10, 140);
-              world.text(gatePt.x, gatePt.y - 22, "+1", { color: hsl(130, 1, 70), size: 16 });
+          onDeath({ self, world }) {                                          // called by the engine with the same { self, world } shape as step
+              self.cd = 0; self.flash = 0;                                     // drop whatever it was in the middle of
+              world.healNexus(1);
+              const gate = world.gate;
+              world.ring(gate.x, gate.y, self.hue, 44, 0.6, 3); world.burst(gate.x, gate.y, self.hue, 10, 140);
+              world.text(gate.x, gate.y - 22, "+1", { color: hsl(self.hue, 1, 70), size: 16 });
           },
           step({ dt, self, world }) {
               const s = self.def.baseStats;
@@ -1809,6 +1884,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
               self.aim = Math.atan2(t.y - self.y, t.x - self.x);
               if (self.cd > 0) return;
               self.cd = 1 / s.rate; self.flash = 0.25;
+              world.count("volleys"); world.count("shots", 3);
               const cos = Math.cos(self.aim), sin = Math.sin(self.aim);
               [0.55, 0.95, 1.35].forEach((d, i) =>                        // three spikes marching outward along the line
                   world.spawn(makeSpike(self.x + cos * d * world.cell, self.y + sin * d * world.cell, self.aim, self.hue, s.damage, s.radius * world.cell, i * 0.1)));
@@ -1846,6 +1922,8 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           tier: i + 1,
           name,
           cost,
+          hp: 1250,                                                          // tower health
+          respawn: [10, 7, 4][i],                                            // seconds to rebuild after being destroyed
           hue: 280,
           baseStats: { range: 4, rate: 1, damage: 0, radius: 0 },
           scale: {},
@@ -3056,6 +3134,66 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
 /* ===== engine (was td.jx) ===== */
 
 /* =====================================================================
+ * 0. TRACKER (statistics). Self-contained: no dependencies on the rest of the file.
+ * A flat { "path": number } map. Paths are dot separated ("damage.blue.tier2"). Parent totals are worked out when read, so they can't drift.
+ * Rules: a path either holds a value or has subcategories, never both (a clashing write is ignored and logged once).
+ *        A top-level category splits ONE total ONE way (damage.* is by tower, damageByEnemy.* by enemy), so a parent's sum is never double counted.
+ *        Records go under peak.* and are never summed (a parent of peak.* reads as the highest of its children).
+ *   tracker.add("damage.blue.tier2", 20)   add to a counter (default 1)      tracker.max("peak.hit.red.tier3", 340)   keep the highest value
+ *   tracker.get("damage.blue")             total of everything below it      tracker.keys("damage")                    the leaf paths below it
+ *   tracker.tree() / .dump() / .load(data) / .reset()
+ * ===================================================================== */
+const tracker = (() => {
+  let data = {};                                   // path -> number (leaves only)
+  let parents = new Set();                         // every proper prefix of every stored path
+  const okPaths = new Set(), warned = new Set();   // paths already checked as valid and conflict free
+  const SHAPE = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/;
+  const isPeak = (p) => p === "peak" || p.startsWith("peak.");
+  function check(path) {                           // true when `path` may hold a value
+    if (okPaths.has(path)) return true;
+    let why = null;
+    if (typeof path !== "string" || !SHAPE.test(path)) why = "not a dotted path";
+    else if (parents.has(path)) why = "it already has subcategories";
+    else {
+      const parts = path.split(".");
+      for (let i = 1; i < parts.length && !why; i++) if (parts.slice(0, i).join(".") in data) why = `"${parts.slice(0, i).join(".")}" already holds a value`;
+    }
+    if (why) { if (!warned.has(path)) { warned.add(path); console.warn(`tracker: ignoring "${path}" (${why})`); } return false; }
+    okPaths.add(path);
+    return true;
+  }
+  function store(path, v) {
+    if (!(path in data)) { const parts = path.split("."); for (let i = 1; i < parts.length; i++) parents.add(parts.slice(0, i).join(".")); }
+    data[path] = v;
+  }
+  const t = {
+    add(path, n = 1) { if (!(Math.abs(n) > 1e-9) || !Number.isFinite(n) || !check(path)) return; store(path, (data[path] ?? 0) + n); },   // (floating point dust is ignored)
+    max(path, v) { if (!Number.isFinite(v) || !check(path)) return; if (!(path in data) || v > data[path]) store(path, v); },
+    get(path = "") {                               // the value at a leaf, else the total (peak.*: the highest) of everything below it
+      if (path in data) return data[path];
+      const pre = path ? path + "." : "", peak = isPeak(path);
+      let out = 0;
+      for (const k in data) if (!pre || k.startsWith(pre)) out = peak ? Math.max(out, data[k]) : out + data[k];
+      return out;
+    },
+    has(path) { if (path in data || parents.has(path)) return true; return false; },
+    keys(prefix = "") { const pre = prefix ? prefix + "." : ""; return Object.keys(data).filter((k) => !pre || k.startsWith(pre)).sort(); },
+    tree(prefix = "") {                            // nested object: leaves are numbers
+      const out = {}, pre = prefix ? prefix + "." : "";
+      for (const k of t.keys(prefix)) {
+        const parts = k.slice(pre.length).split("."); let o = out;
+        parts.forEach((part, i) => { if (i === parts.length - 1) o[part] = data[k]; else o = o[part] ?? (o[part] = {}); });
+      }
+      return out;
+    },
+    dump() { return { ...data }; },                // a copy, ready for JSON
+    load(obj) { t.reset(); for (const [k, v] of Object.entries(obj ?? {})) if (typeof v === "number" && check(k)) store(k, v); },
+    reset() { data = {}; parents = new Set(); },
+  };
+  return t;
+})();
+
+/* =====================================================================
  * 1. CONFIG
  * ===================================================================== */
 const CELL = 40;
@@ -3065,7 +3203,6 @@ const START_GOLD = 75, SELL_REFUND = 0.7;
 const CHEATS = { power: false, godlike: false };                   // session-only modifiers from the secret box on the main menu: never saved
 let NEXUS_HP = 100;                                              // the current map's total nexus health: set by newGame() from the map's `nexusHp`
 const ATTACK_TILES = 3;                                          // an enemy attacks every this many tiles travelled (at a tile centre), starting at a random phase
-const RESPAWN_TIME = { 1: 10, 2: 7, 3: 4 };                      // seconds a destroyed tower takes to respawn, by tier (higher tiers are faster); a wave ending cuts it short
 const NEXUS_HIT = 1;                                             // nexus HP lost per enemy that reaches the gate, whatever the enemy or wave
 const SPEEDS = [1, 2, 3];
 const hsl = (h, a = 1, l = 62) => (h == null ? `rgba(255,255,255,${a})` : `hsla(${h}, 100%, ${l}%, ${a})`);   // hue null = white
@@ -3085,6 +3222,7 @@ const PALETTE = { red: 0, yellow: 55, green: 130, blue: 215 };
 const OPPOSITE = { red: "green", green: "red", blue: "yellow", yellow: "blue" };
 const MATCH_MULT = 1.5, OPPOSITE_MULT = 0.5;
 const colorKey = (h) => (h == null ? null : Object.keys(PALETTE).find((k) => hueDistance(PALETTE[k], h) <= 1) ?? null);
+const hueKey = (h) => colorKey(h) ?? (h == null ? "white" : "other");   // "red" | "yellow" | "green" | "blue" | "white" | "other": a hue as a stats path segment
 const colorName = (h) => colorKey(h) ?? (h == null ? "white" : `${Math.round(h)}\u00b0`);
 function colorMultiplier(towerHue, enemyHue) {   // same colour 150%, opposite colour 50%, everything else (and white) 100%
   const a = colorKey(towerHue), b = colorKey(enemyHue);
@@ -3093,12 +3231,6 @@ function colorMultiplier(towerHue, enemyHue) {   // same colour 150%, opposite c
   return OPPOSITE[a] === b ? OPPOSITE_MULT : 1;
 }
 
-// Tower health by colour family (not shown in the UI yet, and nothing damages towers yet).
-// A tower's family comes from its definition's fixed hue; a white (colourless) tower gets medium health.
-// Sized in hits: the average enemy hit is 12.5 (drifter/dasher/bulwark 10, brute 25, weighted by the type bag), so low = ~50 hits, medium = ~100, high = ~200.
-const TOWER_HP = { low: 625, medium: 1250, high: 2500 };
-const COLOR_HP_TIER = { red: "low", blue: "medium", yellow: "low", green: "high" };
-const towerMaxHp = (def) => TOWER_HP[COLOR_HP_TIER[colorKey(def.hue ?? null)] ?? "medium"];
 
 /* =====================================================================
  * 3. MAP
@@ -3131,31 +3263,31 @@ const emptyBoard = () => Array.from({ length: 10 }, (_, r) => (r === 0 ? "S" + "
 // `nexusHp`: the nexus's total health on the map (every enemy that reaches it costs 1).
 // `colors`: the colours in play on the map (towers, power-ups and enemy waves; white is always allowed): red, blue, yellow, green.
 // `after`: the id of the map that must be beaten first (leave it out for a map that is open from the start). Beating Map 4 unlocks every map after it.
-// Map 1: a plain curve three cells wide (space = path, W = wall; no platforms), from the spawner on the left round the corner down to the nexus.
-const curveBoard = () => [
-  "        WW",
-  "S         ",
-  "          ",
-  "WWWWWW    ",
-  "WWWWWWW   ",
-  "WWWWWWW   ",
-  "WWWWWWW   ",
-  "WWWWWWW   ",
-  "WWWWWWW   ",
-  "WWWWWWW G ",
+// Map 1: a plain corner three cells wide (space = path, W = wall; no platforms): the spawner in the top left, the path runs right along the top, then down the right side to the nexus.
+const map1Board = () => [
+  "WWWWWWWWWW",
+  "         W",
+  " S       W",
+  "         W",
+  "WWWWWW   W",
+  "WWWWWW   W",
+  "WWWWWW   W",
+  "WWWWWW   W",
+  "WWWWWW G W",
+  "WWWWWW   W",
 ];
-// Map 2: starts top middle, splits into two close vertical paths (two cells wide each), joins again and runs to the nexus in the bottom right.
-const splitBoard = () => [
-  "WWWWS WWWW",
-  "WW      WW",
-  "WW  WW  WW",
-  "WW  WW  WW",
-  "WW  WW  WW",
-  "WW  WW  WW",
-  "WW  WW  WW",
-  "WW      WW",
-  "WW        ",
-  "WWWWWW   G",
+// Map 2: open ground with the spawner near the top left and the nexus near the bottom right, a wall block in the top right corner, one in the bottom left and a small one in the middle.
+const map2Board = () => [
+  "      WWWW",
+  " S      WW",
+  "         W",
+  "         W",
+  "    WW    ",
+  "    WW    ",
+  "W         ",
+  "W         ",
+  "WW      G ",
+  "WWWW      ",
 ];
 // Map 3: a zigzag two cells wide: from the top left down to the bottom left, across to the bottom middle, back up to the top middle, across to the top right, then down to the nexus in the bottom right.
 const zigzagBoard = () => [
@@ -3185,60 +3317,49 @@ const blobsBoard = () => [
   "      W     ",
   "           G",
 ];
+// Map 5: the nexus sits in a walled yard with its opening on the far side; wall bands cut the field into lanes. Written as an 11 wide, 20 tall board for phones, and the same board turned on its side (x and y swapped, 20 wide, 11 tall) for desktop.
+const map5MobileBoard = () => [
+  "           ",
+  " S         ",
+  "           ",
+  "WWWWWWWW   ",
+  "WWWWWWWW   ",
+  "WWWWWWWW   ",
+  "           ",
+  "           ",
+  "           ",
+  "WWWW   WWWW",
+  "WWWW   WWWW",
+  "           ",
+  "           ",
+  "  WWWWWWW  ",
+  "  W     W  ",
+  "  W  G  W  ",
+  "  W     W  ",
+  "  W     W  ",
+  "           ",
+  "           ",
+];
+const map5DesktopBoard = () => [
+  "   WWW   WW         ",
+  " S WWW   WW         ",
+  "   WWW   WW  WWWWW  ",
+  "   WWW   WW  W      ",
+  "   WWW       W      ",
+  "   WWW       W G    ",
+  "   WWW       W      ",
+  "   WWW   WW  W      ",
+  "         WW  WWWWW  ",
+  "         WW         ",
+  "         WW         ",
+];
+const SECTIONS = [{ id: "tutorial", name: "Tutorial" }, { id: "easy", name: "Easy" }, { id: "medium", name: "Medium" }, { id: "hard", name: "Hard" }];   // the headings of the main menu list; a map says which one it is in with section
 const MAPS = [
-  { id: "tut-red",    name: "Map 1 · Red",    goal: 20, nexusHp: 20, colors: ["red"], desktop: curveBoard(), mobile: curveBoard() },
-  { id: "tut-blue",   name: "Map 2 · Blue",   goal: 50, nexusHp: 100, after: "tut-red", colors: ["red", "blue"], desktop: splitBoard(), mobile: splitBoard() },   // goals other than Map 1's are placeholders
-  { id: "tut-yellow", name: "Map 3 · Yellow", goal: 50, nexusHp: 100, after: "tut-blue", colors: ["red", "blue", "yellow"], desktop: zigzagBoard(), mobile: zigzagBoard() },
-  { id: "tut-green",  name: "Map 4 · Green",  goal: 50, nexusHp: 100, after: "tut-yellow", colors: ["red", "blue", "yellow", "green"], desktop: blobsBoard(), mobile: blobsBoard() },
-  { id: "map1", name: "Map 5", goal: 50, nexusHp: 100, after: "tut-green", colors: ["red", "blue", "yellow", "green"],   // the original full-size map: unlocked by beating Map 4
-    desktop: [
-      "S     PPWWWWWWWW",
-      "       PPPWWWWWW",
-      "P        PPPWWWW",
-      "PP  PP     PPPWW",
-      "PP PPPP      PPW",
-      "P  PWWPPP     PW",
-      "P PPWWWWPPP   PP",
-      "P PWWWWWWPP     ",
-      "P PWWWWPPP      ",
-      "P PWWPPP     P  ",
-      "P PPPP     PPP  ",
-      "P         PPWP  ",
-      "PPP    PPPPWWP  ",
-      "WPP  PPPWWWWWP  ",
-      "WP   PWWWWWPPP  ",
-      "WP   PWWWWPP    ",
-      "WP   PPPPPP     ",
-      "WP              ",
-      "WP             G"
-    ],
-    mobile: [
-      "S    PPWWW",
-      "     PPPWW",
-      "P    PPPPW",
-      "PP    PPPW",
-      "PP  PP  PW",
-      "WP  PP    ",
-      "WPP    PP ",
-      "WPP  WWPP ",
-      "WP   WWWP ",
-      "WPP  PWWP ",
-      "WPPP   PP ",
-      "WWP      P",
-      "WWP       ",
-      "WWWP  PP  ",
-      "WWWP  PPP ",
-      "WWWPP     ",
-      "WWWWP  WW ",
-      "WWWWP  WWP",
-      "WWWWPP  PP",
-      "WWWWWP    ",
-      "WWWWWPP   ",
-      "WWWWWWP   ",
-      "WWWWWWPP  ",
-      "WWWWWWWP  ",
-      "WWWWWWWP G"
-    ] },
+  { id: "tut-red",    section: "tutorial", name: "Map 1 · Red",    goal: 20, nexusHp: 20, colors: ["red"], desktop: map1Board(), mobile: map1Board() },
+  { id: "tut-blue",   section: "tutorial", name: "Map 2 · Blue",   goal: 50, nexusHp: 100, after: "tut-red", colors: ["red", "blue"], desktop: map2Board(), mobile: map2Board() },   // goals other than Map 1's are placeholders
+  { id: "tut-yellow", section: "tutorial", name: "Map 3 · Yellow", goal: 50, nexusHp: 100, after: "tut-blue", colors: ["red", "blue", "yellow"], desktop: zigzagBoard(), mobile: zigzagBoard() },
+  { id: "tut-green",  section: "tutorial", name: "Map 4 · Green",  goal: 50, nexusHp: 100, after: "tut-yellow", colors: ["red", "blue", "yellow", "green"], desktop: blobsBoard(), mobile: blobsBoard() },
+  { id: "map1", section: "easy", name: "Map 5", goal: 50, nexusHp: 100, after: "tut-green", colors: ["red", "blue", "yellow", "green"], desktop: map5DesktopBoard(), mobile: map5MobileBoard() },   // unlocked by beating Map 4; beating it unlocks the purple towers
 ];
 const allowedHues = () => MAPS[mapIndex].colors.map((n) => PALETTE[n]);                       // hues in play on the current map
 const hueAllowed = (h) => h == null || allowedHues().includes(h);                              // white (null) is always allowed
@@ -3360,7 +3481,7 @@ function moveEnemy(e, move) {
 // ---- Enemy attacks and tower health. An enemy attacks every ATTACK_TILES tiles, the moment it reaches a tile centre, hitting every
 // tower on the 4 adjacent tiles (not diagonals). e.atk counts the tiles left until its next attack and starts at a random 1..ATTACK_TILES,
 // so enemies spawned together don't all strike on the same tile.
-// A tower is "alive", "dead" (unusable until the player starts the next wave), or "respawning" (rebuilding for RESPAWN_TIME[tier] s or until the wave ends).
+// A tower is "alive", "dead" (unusable until the player starts the next wave), or "respawning" (rebuilding for def.respawn s or until the wave ends).
 const towerAt = (c, r) => world.towers.find((t) => t.col === c && t.row === r);
 function enemyArrive(e) {
   if (--e.atk > 0) return;
@@ -3369,18 +3490,21 @@ function enemyArrive(e) {
   let hit = false;
   for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
     const tw = towerAt(c + dc, r + dr);
-    if (tw && tw.state === "alive") { hit = true; damageTower(tw, dmg); }
+    if (tw && tw.state === "alive") { hit = true; damageTower(tw, dmg, e.def.id); }
   }
   if (hit) world.ring(e.x, e.y, 350, 24, 0.25, 2);                       // attack pulse
 }
-function damageTower(tw, dmg) {
-  tw.hp -= dmg / (tw.armor ?? 1);                                          // armor stat: +10% armor = damage taken / 1.1
+function damageTower(tw, dmg, by = "other") {
+  const taken = dmg / (tw.armor ?? 1), lost = Math.min(Math.max(tw.hp, 0), taken);
+  tw.hp -= taken;                                                          // armor stat: +10% armor = damage taken / 1.1
+  tracker.add(`damageTaken.${tw.src}`, lost); tracker.add(`damageTakenBy.${by}`, lost); tracker.add(`armorPrevented.${tw.src}`, dmg - taken);
   world.burst(tw.x, tw.y, 350, 8, 140);
   if (tw.hp > 0) return;
   tw.hp = 0; tw.state = "dead";
-  if (tw.def.onDeath) tw.def.onDeath(tw);                                 // towers with a death effect (the Green Thornback heals the nexus)
-  for (const k of ["firing", "cool", "flash", "focus", "reload", "cd", "charge"]) if (k in tw) tw[k] = 0;      // drop whatever it was in the middle of
-  for (const k of ["beam", "focusOn", "sight", "links"]) if (k in tw) tw[k] = null;
+  tracker.add(`towersDestroyed.${tw.src}`);
+  const prevSrc = world.src; world.src = tw.src;                          // a death effect counts for this tower
+  tw.def.onDeath?.({ self: tw, world });                                  // optional hook: towers with a death effect define it themselves
+  world.src = prevSrc;
   world.burst(tw.x, tw.y, tw.hue, 22, 220);
   world.ring(tw.x, tw.y, tw.hue, 44, 0.5, 3);
   G.shake = Math.max(G.shake, 0.15);
@@ -3388,11 +3512,12 @@ function damageTower(tw, dmg) {
 function startRespawns() {                                               // the player pressed "next wave": every destroyed tower starts rebuilding
   for (const tw of world.towers) {
     if (tw.state !== "dead") continue;
-    tw.state = "respawning"; tw.rp = 0; tw.rpDur = RESPAWN_TIME[tw.def.tier ?? 1] ?? 10;
+    tw.state = "respawning"; tw.rp = 0; tw.rpDur = tw.def.respawn;
   }
 }
 function reviveTower(tw) {
   tw.state = "alive"; tw.hp = tw.maxHp; tw.rp = 0;
+  tracker.add(`respawns.${tw.src}`);
   tw.born = world.time;                                                  // replay the pop-in
   world.burst(tw.x, tw.y, tw.hue, 16, 190);
   world.ring(tw.x, tw.y, tw.hue, 40, 0.45, 3);
@@ -3429,7 +3554,25 @@ const world = {
   enemies: [], towers: [], effects: [], drops: [], time: 0,
   gold: 0, nexusHp: 0, cell: CELL,
   positionAt,
-  pathLength: () => pathLen,                                            // total path length in px (for towers that place things on the path)
+  get gate() { return gatePt; },                                        // the nexus position in px, {x, y}
+  src: null,                                                            // who is acting right now ("red.tier2"), set by the engine while a tower, its projectile or its debuff runs (see 4b. STATS)
+  inTag: false,                                                         // true while a tag (debuff) step runs: its damage counts as damage over time
+  healNexus(n) {
+    const before = world.nexusHp;
+    world.nexusHp = Math.min(NEXUS_HP, world.nexusHp + n);
+    tracker.add(`nexusHealed.${world.src ?? "other"}`, world.nexusHp - before);
+  },
+  // Every tower heal goes through here so it is counted the same way (respawns are not healing).
+  healTower(tw, n, src = world.src ?? "other") {
+    const before = tw.hp;
+    tw.hp = Math.min(tw.maxHp, tw.hp + n);
+    tracker.add(`healing.${src}`, tw.hp - before);
+    tracker.add(`overheal.${src}`, Math.max(0, n - (tw.hp - before)));
+    return tw.hp - before;
+  },
+  // Towers report events the engine can't see: world.count("shots") adds 1 to shots.<the acting tower>, e.g. shots.red.tier2.
+  count(name, n = 1) { tracker.add(`${name}.${world.src ?? "other"}`, n); },
+  pathLength: () => pathLen,                                          // total path length in px (for towers that place things on the path)
   enemiesInRange(x, y, r) {
     return world.enemies.filter((e) => !e.dead && Math.hypot(e.x - x, e.y - y) <= r);
   },
@@ -3466,22 +3609,49 @@ const world = {
       return Math.abs(da) <= half + Math.atan2(10, d);                  // widened by the enemy's radius
     });
   },
-  spawn(entity) { world.effects.push(entity); },
+  spawn(entity) { if (entity.src == null) entity.src = world.src; world.effects.push(entity); },   // projectiles and the like inherit whoever fired them
   // ALL damage goes through here: the colour rule lives in exactly one place.
-  damage(enemy, raw, sourceHue, opts = {}) {                    // opts: { ignoreColor } skips the color rule
+  // opts: { ignoreColor } skips the color rule, { noFlash } skips the white hit flash, { dot } marks continuous damage (beams, burns: counted as damage over time, not as hits),
+  //       { bite } for an instant kill that only "deals" `bite` damage: that much counts as damage, the rest of the health taken is counted as devoured.
+  damage(enemy, raw, sourceHue, opts = {}) {
     if (enemy.dead) return;
+    const src = world.src ?? "other", hpBefore = enemy.hp, bite = opts.bite, dot = !!(opts.dot || opts.noFlash || world.inTag);
     let amt = raw * (CHEATS.power ? 100 : 1);                     // UNLIMITED POWER
     for (const tag of Object.values(enemy.tags)) {
       const hook = TAGS[tag.type]?.modifyIncomingDamage;
-      if (hook) amt = hook(enemy, tag, amt);
+      if (hook) {
+        const n = hook(enemy, tag, amt);
+        if (bite == null && n !== amt) tracker.add(`${n > amt ? "tagGain" : "tagLoss"}.${tag.type}.${tag.src ?? "other"}`, Math.abs(n - amt));
+        amt = n;
+      }
     }
-    if (!opts.ignoreColor) amt *= colorMultiplier(sourceHue, world.enemyHue(enemy));
+    let matchup = "ignored";
+    if (!opts.ignoreColor) {
+      const before = amt, m = colorMultiplier(sourceHue, world.enemyHue(enemy));
+      amt *= m;
+      matchup = m > 1 ? "match" : m < 1 ? "opposite" : colorKey(sourceHue) == null || colorKey(world.enemyHue(enemy)) == null ? "white" : "neutral";
+      if (bite == null && amt !== before) tracker.add(`${amt > before ? "colorGain" : "colorLoss"}.${src}`, Math.abs(amt - before));
+    }
     enemy.hp -= amt;
-    enemy.flash = 0.08;
-    if (enemy.hp <= 0) {
+    if (!dot) enemy.flash = 0.08;                                 // hit flash (white); continuous damage (burns, beams, auras) never flashes, or the enemy would stay white
+    // --- statistics: only health actually removed counts; the excess of a killing blow is overkill
+    const removed = Math.max(0, Math.min(hpBefore, amt)), dealt = bite == null ? removed : Math.min(removed, bite), killed = enemy.hp <= 0;
+    if (dealt > 0) {
+      tracker.add(`damage.${src}`, dealt);
+      tracker.add(`damageByEnemy.${enemy.def.id}`, dealt);
+      tracker.add(`damageByEnemyColor.${hueKey(enemy.hue)}`, dealt);
+      tracker.add(`damageMatchup.${matchup}`, dealt);
+      tracker.add(`damageKind.${dot ? "overTime" : "direct"}`, dealt);
+      if (!dot) { tracker.add(`hits.${src}`); tracker.max(`peak.hit.${src}`, dealt); }
+    }
+    if (bite != null) { tracker.add(`devouredHp.${src}`, removed - dealt); if (killed) tracker.add(`devoured.${src}`); }
+    else if (killed) tracker.add(`overkill.${src}`, Math.max(0, amt - Math.max(0, hpBefore)));
+    if (killed) {
       enemy.dead = true;
       const reward = enemy.def.getReward(enemy.wave);
       world.gold += reward;
+      tracker.add(`kills.${src}`); tracker.add(`killsByEnemy.${enemy.def.id}`); tracker.add(`killsByColor.${hueKey(enemy.hue)}`);
+      tracker.add("income.kills", reward);
       if (!opts.silent) {                                              // (silent: the tower that grabbed it plays its own animation)
         world.burst(enemy.x, enemy.y, enemy.hue, 16, 190);             // death animation
         world.ring(enemy.x, enemy.y, enemy.hue, 30, 0.4, 3);
@@ -3500,7 +3670,11 @@ const world = {
         return h;
     },
     // Tag API (deliberately tiny)
-  setTag(enemy, tag) { enemy.tags[tag.type] = { ...tag }; },   // extra fields (e.g. hue) are kept
+  setTag(enemy, tag) {                                         // extra fields (e.g. hue) are kept; the tag also remembers who applied it (src), so its damage is credited to that tower
+    const had = enemy.tags[tag.type], src = tag.src ?? world.src ?? had?.src ?? null;
+    enemy.tags[tag.type] = { ...tag, src };
+    if (!had) { tracker.add(`debuffs.${tag.type}`); tracker.add(`debuffsBy.${src ?? "other"}`); }   // new applications only, not refreshes
+  },
   getTag(enemy, type) { return enemy.tags[type] ?? null; },
   removeTag(enemy, type) { delete enemy.tags[type]; },
   // Movement helpers for enemy definitions
@@ -3515,6 +3689,7 @@ const world = {
   advance(e, dt) { moveEnemy(e, world.effectiveSpeed(e) * dt); },
   // Displacement: knock an enemy back along the way it came / put it at a distance along the current best route (0 = the spawner)
   pushBack(e, px) {
+    world.count("pushbacks"); world.count("pushbackDistance", px / CELL);
     while (px > 0) {
       const p = e.trail[e.trail.length - 1], d = Math.hypot(p.x - e.x, p.y - e.y);
       if (d >= px) { if (d > 0) { e.x += ((p.x - e.x) / d) * px; e.y += ((p.y - e.y) / d) * px; } break; }
@@ -3632,6 +3807,7 @@ function slotInto(tw, it) {
   if (tw.slots.length >= SLOT_MAX) { note(`No free slot (${SLOT_MAX} per tower)`); return false; }
   if (it.kind === "crystal" && tw.slots.some((x) => x.kind === "crystal")) { note("Only one colour crystal per tower"); return false; }
   tw.slots.push({ ...it });
+  tracker.add(`slotted.${it.kind}`);
   applyStats(tw);
   const h = itemTint(it);
   world.ring(tw.x, tw.y, h, 56, 0.6, 4);
@@ -3641,14 +3817,17 @@ function slotInto(tw, it) {
 }
 function removeSlot(tw, it) {                                      // take a slotted item back out into the inventory
   tw.slots = tw.slots.filter((x) => x !== it);
+  tracker.add(`unslotted.${it.kind}`);
   G.items.push({ ...it, id: ++itemId }); itemVer++;
   applyStats(tw);
   world.ring(tw.x, tw.y, itemTint(it), 40, 0.4, 3);
 }
 // ---- Tower stats. Boosters give points in four abstract stats; each tower turns them into game values with its own `scale` table:
 //   scale: { <baseStats key>: { <stat>: gain per point } }     (every gain is then multiplied by STAT_STRENGTH)
-// Most values grow by (gain x points). HASTE keys shrink instead (time / (1 + gain% x points)) and `rate` grows by that same factor,
-// so a cooldown never reaches zero. `armor` starts at 0: damage taken is divided by (1 + armor%). COUNT keys are whole numbers.
+// Each entry can also carry, next to its stats: mode and cap (both declared by the tower itself, the engine has no list of stat names).
+//   mode "add" (default): value = base + gain x points.   "haste": value = base / (1 + gain% x points), for times, so they never reach zero.
+//   "rate": value = base x (1 + gain% x points).   "count": like add, rounded down to a whole number.   cap: the value never goes above it.
+// `armor` is read by every tower: it starts at 0 and damage taken is divided by (1 + armor%), so a tower can scale it like any other key.
 // A tower without a scale table ignores boosters. To tune a tower, edit its scale table; its description follows automatically.
 const STATS = {
   power:  { name: "Power",  tint: 0 },
@@ -3657,8 +3836,6 @@ const STATS = {
   energy: { name: "Energy", tint: 130 },
 };
 const STAT_STRENGTH = 2.5;                                   // how much stats matter on every tower: raise or lower this one number
-const HASTE_TIME = ["recharge", "reload", "focus", "focusTime", "capacity", "charge"], COUNT_KEYS = ["chains", "targets"];
-const STAT_CAPS = { slow: 0.8, maxSlow: 0.95 };
 const noStats = () => ({ power: 0, speed: 0, tech: 0, energy: 0 });
 function statPoints(tw) {                                      // permanent (docked) points + slotted boosters
   const pts = { ...noStats(), ...tw.perm };
@@ -3669,14 +3846,14 @@ function statPoints(tw) {                                      // permanent (doc
 function scaledStats(def, pts) {
   const base = def.baseStats, values = { ...base }, bonus = {};
   for (const [key, by] of Object.entries(def.scale ?? {})) {
-    const from = base[key] ?? 0, gains = Object.entries(by).map(([stat, k]) => [stat, k * STAT_STRENGTH * pts[stat]]);
+    const from = base[key] ?? 0, gains = Object.entries(by).filter(([stat]) => stat in STATS).map(([stat, k]) => [stat, k * STAT_STRENGTH * pts[stat]]);
     const sum = gains.reduce((a, [, g]) => a + g, 0);
     let to;
-    if (HASTE_TIME.includes(key)) to = from / (1 + sum / 100);
-    else if (key === "rate") to = from * (1 + sum / 100);
+    if (by.mode === "haste") to = from / (1 + sum / 100);
+    else if (by.mode === "rate") to = from * (1 + sum / 100);
     else to = from + sum;
-    if (key in STAT_CAPS) to = Math.min(to, STAT_CAPS[key]);
-    if (COUNT_KEYS.includes(key)) to = Math.floor(to + 1e-9);
+    if (by.cap != null) to = Math.min(to, by.cap);
+    if (by.mode === "count") to = Math.floor(to + 1e-9);
     values[key] = to;
     bonus[key] = gains.map(([stat, g]) => [stat, sum ? (to - from) * (g / sum) : 0]);   // the total change, shared between its stats
   }
@@ -3720,7 +3897,7 @@ ITEMS.heal = {
   use(tw) {
     if (tw.state !== "alive") { note("Only a working tower can be healed"); return false; }
     if (tw.hp >= tw.maxHp - 0.01) { note("Already at full health"); return false; }
-    tw.hp = Math.min(tw.maxHp, tw.hp + tw.maxHp * HEAL_FRAC);
+    world.healTower(tw, tw.maxHp * HEAL_FRAC, "item.heal");
     world.ring(tw.x, tw.y, 130, 44, 0.5, 3); world.burst(tw.x, tw.y, 130, 14, 130);
     world.text(tw.x, tw.y - 22, "+" + Math.round(tw.maxHp * HEAL_FRAC), { color: hsl(130), size: 14 });
     return true;
@@ -3763,6 +3940,8 @@ ITEMS.docker = {
   use(tw) {
     if (!tw.slots.length) { note("Nothing to dock: put items in its slots first"); return false; }
     for (const it of tw.slots) if (it.kind === "crystal") tw.baseHue = it.hue;
+    tracker.add("dockings");
+    for (const it of tw.slots) if (it.kind in STATS) tracker.add(`dockedPoints.${it.kind}`, BOOST);
     tw.perm = statPoints(tw);
     tw.slots = [];
     applyStats(tw);
@@ -3792,7 +3971,7 @@ const PICKUPS = {
     hue: () => PALETTE.yellow,
     draw: (p, x, y, t, k) => drawCoin(x, y, t + p.x * 0.07, k),
     collect(p) {
-      world.gold += p.value;
+      world.gold += p.value; tracker.add("income.coins", p.value);
       world.burst(p.x, p.y, PALETTE.yellow, 8, 120);
       world.text(p.x, p.y - 14, `+${p.value}`, { color: "#ffe066", size: 13 });
     },
@@ -3841,7 +4020,10 @@ function offerForLast(e) {
   const waveDone = e.wave < G.spawn.spec.wave || G.spawn.left <= 0;
   if (!waveDone || world.enemies.some((o) => o !== e && !o.dead && o.wave === e.wave)) return;
   if (!G.offers.length) G.offerT = PICK_DELAY;
-  G.offers.push({ wave: e.wave, items: rollOffer(e) });
+  const items = rollOffer(e);
+  tracker.add("wavesCleared");                                       // counted where the wave's reward is queued (waves can overlap)
+  for (const it of items) tracker.add(`itemsOffered.${it.kind}`);
+  G.offers.push({ wave: e.wave, items });
 }
 function offerStep(dt) {                                     // dt = game seconds; the delay is counted in real seconds at any speed
   if (!G.offers.length || G.pick || G.over || world.nexusHp <= 0) return;
@@ -3857,6 +4039,7 @@ function newGame(map = mapIndex, variant = pickVariant()) {
   NEXUS_HP = MAPS[mapIndex].nexusHp ?? 100; lastHp = NEXUS_HP;
   world.enemies = []; world.towers = []; world.effects = []; world.drops = []; world.time = 0;
   world.gold = START_GOLD; world.nexusHp = NEXUS_HP;
+  tracker.reset();                                                                         // fresh statistics each game
   hueBag = []; lastHue = undefined; typeBag = []; lastDef = null;                          // fresh bag each game
   G = { wave: 0, spawn: null, nextSpec: genSpec(1), over: false,
         placing: null, items: [], incoming: [], offers: [], offerT: 0, pick: null, held: null, selected: null, msg: "", msgT: 0,
@@ -3869,6 +4052,10 @@ function newGame(map = mapIndex, variant = pickVariant()) {
 
 function tick(dt) {
   world.time += dt;
+  tracker.add("timeGame", dt); tracker.add(`timeReal.x${SPEEDS[speedIdx]}`, dt / SPEEDS[speedIdx]);   // game seconds / real seconds spent at each game speed
+  tracker.max("peak.gold", world.gold); tracker.max("peak.enemies", world.enemies.length); tracker.max("peak.towers", world.towers.length);
+  if (CHEATS.power) tracker.max("flag.cheatPower", 1);
+  if (CHEATS.godlike) tracker.max("flag.cheatGodlike", 1);
   G.nexusFlash = Math.max(0, G.nexusFlash - dt);
   spawner(dt);
   for (const e of world.enemies) {                           // tag behaviour
@@ -3878,9 +4065,10 @@ function tick(dt) {
         e.viewHue = world.enemyHue(e);                              // hue after tint etc. (used for drawing)
     for (const tag of Object.values(e.tags)) {
       const hook = TAGS[tag.type]?.step;
-      if (hook && !e.dead) hook({ enemy: e, tag, dt, world });
+      if (hook && !e.dead) { world.src = tag.src ?? null; world.inTag = true; hook({ enemy: e, tag, dt, world }); world.inTag = false; }   // a burn is credited to the tower that lit it
     }
   }
+  world.src = null;
   for (const e of world.enemies) {                           // movement
     if (e.dead) continue;
     const data = { dt, time: world.time, self: e, world };
@@ -3888,17 +4076,20 @@ function tick(dt) {
   }
   for (const t of world.towers) {
     if (t.state === "respawning") { t.rp += dt; if (t.rp >= t.rpDur) reviveTower(t); continue; }
-    if (t.state === "alive") t.def.step({ dt, time: world.time, self: t, world });   // destroyed towers do nothing
+    if (t.state === "alive") { world.src = t.src; t.def.step({ dt, time: world.time, self: t, world }); }   // destroyed towers do nothing
   }
   for (let i = 0; i < world.effects.length; i++) {           // missiles, particles (may grow while iterating)
     const fx = world.effects[i];
+    world.src = fx.src ?? null;
     fx.step({ dt, time: world.time, self: fx, world });
   }
+  world.src = null;
   for (const e of world.enemies) {                           // nexus hits
     if (!e.dead && e.rem <= 0.5) {
       e.dead = true;
       const dmg = NEXUS_HIT, n = gatePt;
-      if (!CHEATS.godlike) world.nexusHp -= dmg;                  // GODLIKE: the nexus takes no damage
+      if (!CHEATS.godlike) { world.nexusHp -= dmg; tracker.add(`nexusDamage.${e.def.id}`, dmg); }   // GODLIKE: the nexus takes no damage
+      tracker.add(`leaks.${e.def.id}`); tracker.add(`leaksByColor.${hueKey(e.hue)}`);
       G.shake = 0.3; G.nexusFlash = 0.35;
       offerForLast(e);                                   // a wave whose last enemy leaks is still rewarded
       world.burst(n.x, n.y, 350, 22, 240);
@@ -3970,6 +4161,7 @@ const enemyDef = (id) => ENEMIES.find((d) => d.id === id);
 function startWave() {
   if (G.over || G.offers.length || (G.spawn && G.spawn.left > 0)) return;   // a pending item choice comes first
   G.wave++;
+  tracker.add("wavesStarted");
   startRespawns();
   G.spawn = { spec: G.nextSpec, left: G.nextSpec.count, timer: 0 };
   const sp = spawnPt, hue = G.spawn.spec.hue;
@@ -3998,6 +4190,7 @@ function spawner(dt) {
     world.enemies.push({ def, wave: w, hp, maxHp: hp, hue: s.spec.hue, dist: 0, rem: pathLen, age: 0,
                          ...spawnPt, atk: rand(1, ATTACK_TILES), tc: null, tr: 0, pdc: 0, pdr: 0, fv: -1, trail: [{ x: spawnPt.x, y: spawnPt.y }], tags: {}, dead: false, flash: 0 });
     world.burst(spawnPt.x, spawnPt.y, s.spec.hue, 4, 90);
+    tracker.add(`enemiesSpawned.${def.id}`); tracker.add(`spawnedByColor.${hueKey(s.spec.hue)}`);
     s.left--;
     s.timer += s.spec.spawnInterval;
   }
@@ -4014,11 +4207,115 @@ window.__g = g;
 g.dpr = dpr;                                                  // lets content.js scale glow blur
 // Adaptive glow: every g.shadowBlur assignment (engine and content.js alike) is scaled by GLOW.scale, so the look
 // can be dialled down when the frame rate drops. Levels: High (as designed) / Medium (half blur) / Low (no blur). Press G to cycle.
-const GLOW = { level: 0, names: ["High", "Medium", "Low"], scales: [1, 0.5, 0], get scale() { return this.scales[this.level]; } };
+// Level 0 = "Bloom": no shadowBlur at all, the glow is added afterwards by one WebGL pass (see BLOOM below).
+let glowPass = false;                                         // true while Bloom's second pass draws only the glowing things (see BLOOM)
+const shakeJit = { x: 0, y: 0 };                              // this frame's screen shake, so both passes shake the same way
+const GLOW = { level: 0, names: ["Bloom", "High", "Medium", "Low"], scales: [0, 1, 0.5, 0], get scale() { return this.scales[this.level]; } };
 {
   const shadowBlurSet = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, "shadowBlur").set;
   Object.defineProperty(g, "shadowBlur", { configurable: true, get() { return g._sb || 0; }, set(v) { g._sb = v; shadowBlurSet.call(g, v * GLOW.scale); } });
+  // Bloom's second pass (glowPass) draws only what asks for a glow: g._sb is the blur that was ASKED for (whatever GLOW.scale does to the real one).
+  // save()/restore() put the real shadowBlur back by themselves, so the asked-for value has to follow them.
+  const stack = g._sbStack = [], save = g.save, restore = g.restore;
+  g.save = function () { stack.push(g._sb || 0); return save.call(g); };
+  g.restore = function () { if (stack.length) g._sb = stack.pop(); return restore.call(g); };
+  for (const name of ["fill", "stroke", "fillRect", "strokeRect", "fillText", "strokeText", "drawImage"]) {
+    const draw = g[name];
+    g[name] = function (...a) { if (glowPass && !(g._sb > 0)) return; return draw.apply(g, a); };
+  }
 }
+// ---- Bloom: a second pass for the things that glow -------------------------------------------------------------------------
+// GLOW level 0 = "Bloom" draws the frame twice onto the 2D canvas, with no shadowBlur at all:
+//   pass 1 (base):  everything, crisp, as it would look with no glow.
+//   pass 2 (glow):  only the things that ask for a glow, i.e. whatever is drawn while g.shadowBlur > 0 (see the gating just above).
+// Both are uploaded as textures. Only the glow layer is shrunk and blurred (1/4 size, then 1/8 for a wide soft halo) and then added on
+// top of the base layer with a screen blend, so nothing else is touched by the blur. Without WebGL (or after a lost context) the old
+// shadowBlur levels are used.
+const BLOOM = (() => {
+  const B = { cv: document.createElement("canvas"), ok: false, strength: 1, show() {}, upload() {}, draw() {} };   // (no-ops until WebGL is set up)
+  B.cv.style.cssText = "position:absolute;left:0;top:0;display:none;pointer-events:none;";   // clicks pass through to the 2D canvas below
+  let gl = null;
+  try { gl = B.cv.getContext("webgl", { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: "high-performance" }); } catch (err) { gl = null; }
+  if (!gl) return B;
+  const HEAD = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\nvarying vec2 uv;\n";
+  const SRC = {
+    vs: "attribute vec2 p;varying vec2 uv;void main(){uv=p*.5+.5;gl_Position=vec4(p,0.,1.);}",
+    box: HEAD + `uniform sampler2D s;uniform vec2 t;                      // glow layer -> 1/4 size: an exact 4x4 average (four bilinear taps), flipped to GL orientation
+      void main(){vec2 c=vec2(uv.x,1.-uv.y);
+        gl_FragColor=vec4((texture2D(s,c+t*vec2(-1.,-1.)).rgb+texture2D(s,c+t*vec2(1.,-1.)).rgb+texture2D(s,c+t*vec2(-1.,1.)).rgb+texture2D(s,c+t*vec2(1.,1.)).rgb)*.25,1.);}`,
+    blur: HEAD + `uniform sampler2D s;uniform vec2 d;
+      void main(){vec3 a=texture2D(s,uv).rgb*.227027;
+        a+=(texture2D(s,uv+d).rgb+texture2D(s,uv-d).rgb)*.1945946;a+=(texture2D(s,uv+d*2.).rgb+texture2D(s,uv-d*2.).rgb)*.1216216;
+        a+=(texture2D(s,uv+d*3.).rgb+texture2D(s,uv-d*3.).rgb)*.054054;a+=(texture2D(s,uv+d*4.).rgb+texture2D(s,uv-d*4.).rgb)*.016216;
+        gl_FragColor=vec4(a,1.);}`,
+    down: HEAD + "uniform sampler2D s;void main(){gl_FragColor=vec4(texture2D(s,uv).rgb,1.);}",
+    comp: HEAD + `uniform sampler2D s,b1,b2;uniform float a1,a2;
+      void main(){vec3 sc=texture2D(s,vec2(uv.x,1.-uv.y)).rgb;vec3 b=min(vec3(1.),texture2D(b1,uv).rgb*a1+texture2D(b2,uv).rgb*a2);
+        gl_FragColor=vec4(1.-(1.-sc)*(1.-b),1.);}`,
+  };
+  const compile = (type, src) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh)); return sh; };
+  const program = (fs) => {
+    const pr = gl.createProgram(); gl.attachShader(pr, compile(gl.VERTEX_SHADER, SRC.vs)); gl.attachShader(pr, compile(gl.FRAGMENT_SHADER, fs));
+    gl.bindAttribLocation(pr, 0, "p"); gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+    const u = {}; for (let i = 0, n = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS); i < n; i++) { const nm = gl.getActiveUniform(pr, i).name; u[nm] = gl.getUniformLocation(pr, nm); }
+    return { pr, u };
+  };
+  const tex = () => {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    return t;
+  };
+  let P, layers = [], T = [], tw = 0, th = 0;                // programs, the two uploaded canvases (0 base, 1 glow), the four small targets (1/4 a, b; 1/8 a, b)
+  try {
+    P = { box: program(SRC.box), blur: program(SRC.blur), down: program(SRC.down), comp: program(SRC.comp) };
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);   // one big triangle covers the screen
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);                                    // soft edges of the glow layer stay dim instead of turning full colour
+    layers = [tex(), tex()]; for (let i = 0; i < 4; i++) T.push({ t: tex(), fb: gl.createFramebuffer(), w: 0, h: 0 });
+  } catch (err) { console.warn("bloom: WebGL setup failed, using shadowBlur glow", err); return B; }
+  const sizeTargets = (w, h) => {
+    const sz = [[w / 4, h / 4], [w / 4, h / 4], [w / 8, h / 8], [w / 8, h / 8]];
+    T.forEach((o, i) => {
+      o.w = Math.max(1, Math.ceil(sz[i][0])); o.h = Math.max(1, Math.ceil(sz[i][1]));
+      gl.bindTexture(gl.TEXTURE_2D, o.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, o.w, o.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, o.fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, o.t, 0);
+    });
+  };
+  const bind = (unit, t) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); };
+  const run = (p, target, w, h) => { gl.useProgram(p.pr); gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fb : null); gl.viewport(0, 0, w, h); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+  B.ok = true;
+  B.show = (on) => { B.cv.style.display = on && B.ok ? "block" : "none"; };
+  B.upload = (src, slot) => { bind(0, layers[slot]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); };   // slot 0: the base pass, 1: the glow pass
+  B.draw = (src) => {                                        // blur the glow layer and lay it over the base; src is only used for its size
+    if (!B.ok) return;
+    const w = src.width, h = src.height;
+    if (B.cv.width !== w || B.cv.height !== h) { B.cv.width = w; B.cv.height = h; }
+    if (B.cv.style.width !== src.style.width) B.cv.style.width = src.style.width;
+    if (B.cv.style.height !== src.style.height) B.cv.style.height = src.style.height;
+    if (tw !== w || th !== h) { tw = w; th = h; sizeTargets(w, h); }
+    gl.disable(gl.BLEND);
+    gl.useProgram(P.box.pr); gl.uniform1i(P.box.u.s, 0); gl.uniform2f(P.box.u.t, 1 / w, 1 / h);
+    bind(0, layers[1]); run(P.box, T[0], T[0].w, T[0].h);                                     // glow layer -> 1/4 size
+    gl.useProgram(P.blur.pr); gl.uniform1i(P.blur.u.s, 0);
+    bind(0, T[0].t); gl.uniform2f(P.blur.u.d, 1.4 / T[0].w, 0); run(P.blur, T[1], T[1].w, T[1].h);   // blur across...
+    bind(0, T[1].t); gl.uniform2f(P.blur.u.d, 0, 1.4 / T[0].h); run(P.blur, T[0], T[0].w, T[0].h);   // ...and down: the tight glow
+    gl.useProgram(P.down.pr); gl.uniform1i(P.down.u.s, 0); bind(0, T[0].t); run(P.down, T[2], T[2].w, T[2].h);   // -> 1/8 size
+    gl.useProgram(P.blur.pr);
+    bind(0, T[2].t); gl.uniform2f(P.blur.u.d, 1.6 / T[2].w, 0); run(P.blur, T[3], T[3].w, T[3].h);
+    bind(0, T[3].t); gl.uniform2f(P.blur.u.d, 0, 1.6 / T[2].h); run(P.blur, T[2], T[2].w, T[2].h);   // the wide soft halo
+    gl.useProgram(P.comp.pr); gl.uniform1i(P.comp.u.s, 0); gl.uniform1i(P.comp.u.b1, 1); gl.uniform1i(P.comp.u.b2, 2);
+    gl.uniform1f(P.comp.u.a1, B.gain1 * B.strength); gl.uniform1f(P.comp.u.a2, B.gain2 * B.strength);
+    bind(0, layers[0]); bind(1, T[0].t); bind(2, T[2].t);
+    run(P.comp, null, w, h);                                 // base + blurred glow, to the screen
+  };
+  B.gain1 = 1; B.gain2 = 0.7;                                // how strong the tight and the wide glow are
+  B.cv.addEventListener("webglcontextlost", (ev) => { ev.preventDefault(); B.ok = false; B.show(false); if (GLOW.level === 0) setGlow(GLOW.names.length - 1, true); });
+  return B;
+})();
+GLOW.level = BLOOM.ok ? 0 : 1;                                // Bloom when WebGL works, else the old shadowBlur "High"
+BLOOM.show(GLOW.level === 0);
 const mouse = { x: -1, y: -1, in: false };      // cursor in LEVEL coordinates
 // Camera: the canvas fills the stage (w x h px); the level is drawn at scale s, scrolled by (x, y) px, centred (ox, oy) when smaller than the stage.
 const view = { w: 800, h: 480, s: 1, x: 0, y: 0, ox: 0, oy: 0 };
@@ -4057,7 +4354,8 @@ function render() {
   g.fillStyle = "#020308"; g.fillRect(0, 0, view.w, view.h);                       // outside the level
   g.setTransform(dpr * view.s, 0, 0, dpr * view.s, dpr * (view.ox - view.x), dpr * (view.oy - view.y));   // camera
   g.fillStyle = "#04050b"; g.fillRect(0, 0, W, H);
-  if (G.shake > 0) { const s = G.shake * 16; g.translate((Math.random() - 0.5) * s, (Math.random() - 0.5) * s); }
+  if (!glowPass) { const s = G.shake > 0 ? G.shake * 16 : 0; shakeJit.x = (Math.random() - 0.5) * s; shakeJit.y = (Math.random() - 0.5) * s; }
+  if (G.shake > 0) g.translate(shakeJit.x, shakeJit.y);
   drawStaticLayer();                                         // terrain tiles + level border, cached (they never change within a map)
 
   // breathing neon grid: cells on the same diagonal share one alpha, so one stroke per diagonal instead of one per cell
@@ -4420,7 +4718,7 @@ const hoverTip = (node, mk) => {
   node.onpointerleave = () => { if (ui.tipFor?.anchor === node) ui.tipFor = null; };
 };
 // League-style description: each line of def.text, with {key} replaced by the base value followed by one coloured (+bonus) per stat that
-// scales it, shown even when 0. Formats: {key} plain, {key:%} percentage, {key:s} seconds, {rate:cd} the cooldown in seconds between shots.
+// scales it, shown even when 0. Formats: {key} plain, {key:%} percentage, {key:s} seconds, {key:pt} a value that is already in percent points (armor), {rate:cd} the cooldown in seconds between shots.
 const num = (v) => String(+(+v).toFixed(Math.abs(v) < 0.01 ? 3 : Math.abs(v) < 10 ? 2 : 1));
 function statSpan(stat, text) {
   const col = hsl(STATS[stat].tint, 1, 68);
@@ -4434,13 +4732,13 @@ function towerText(def, pts) {
       const m = /^\{(\w+)(?::(.+))?\}$/.exec(part);
       if (!m) return p.append(part);
       const [, key, fmt] = m, base = def.baseStats[key] ?? 0;
-      const cd = fmt === "cd", pct = fmt === "%" || key === "armor", k = fmt === "%" ? 100 : 1, unit = pct ? "%" : cd || fmt === "s" ? "s" : "";
+      const cd = fmt === "cd", pct = fmt === "%" || fmt === "pt", k = fmt === "%" ? 100 : 1, unit = pct ? "%" : cd || fmt === "s" ? "s" : "";
       const shown = cd ? 1 / base : base;
       p.append(el("span", "font-weight:700;color:#fff;", num(shown * k) + unit));
       const total = (values[key] ?? base) - base;
       for (const [stat, change] of bonus[key] ?? []) {
         const delta = cd ? (total ? (1 / values[key] - shown) * (change / total) : 0) : change * k;
-        const shrinks = cd || HASTE_TIME.includes(key);        // times get shorter (capacity / charge get smaller)
+        const shrinks = cd || def.scale?.[key]?.mode === "haste";        // times get shorter (capacity / charge get smaller)
         const sign = num(delta) === "0" ? (shrinks ? "-" : "+") : delta < 0 ? "-" : "+";
         p.append(" ", statSpan(stat, `(${sign}${num(Math.abs(delta))}${unit})`));
       }
@@ -4506,7 +4804,10 @@ ui.speed = el("button", "white-space:nowrap;", "", "nb"); ui.speed.onclick = () 
 ui.auto = el("button", "white-space:nowrap;", "", "nb");
 ui.auto.title = "Start the next wave automatically once the current one is completely cleared [A]";
 ui.auto.onclick = toggleAutoWave;
-tm.append(ui.start, ui.speed, ui.auto);
+ui.stats = el("button", "white-space:nowrap;", "Stats", "nb");
+ui.stats.title = "Statistics for this game (pauses the game)";
+ui.stats.onclick = () => openStats();
+tm.append(ui.start, ui.speed, ui.auto, ui.stats);
 
 // A wave box reads "5 × <enemy symbol>" (the symbol is the enemy's own draw routine, tinted with the wave's hue)
 function waveBox(label, extra) {
@@ -4546,13 +4847,14 @@ tl.prepend(menuBtn);
 // ---- Main: items strip (left) | level (centre) | towers strip (right) ----
 const main = el("div", "display:flex;gap:8px;flex:1;min-height:0;");
 const stage = el("div", "position:relative;flex:1;min-width:0;min-height:0;overflow:hidden;border-radius:8px;border:1px solid rgba(0,229,255,.45);box-shadow:0 0 22px rgba(0,229,255,.25), inset 0 0 30px rgba(0,229,255,.06);");
-stage.append(canvas);
+stage.append(canvas, BLOOM.cv);
 ui.overlay = el("div", "position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:rgba(3,4,9,.8);border-radius:8px;");
 const goText = el("div", "font-size:34px;font-weight:800;color:#ff3b6b;text-shadow:0 0 18px #ff3b6b;letter-spacing:.08em;text-align:center;", "NEXUS DESTROYED");
 ui.goSub = el("div", "color:#9fb0d8;");
 const restart = el("button", "font-size:15px;padding:9px 22px;font-weight:700;", "Restart", "nb"); restart.onclick = () => { clearSave(); newGame(); };
 const toMenu = el("button", "font-size:14px;padding:7px 18px;", "Main menu", "nb"); toMenu.onclick = () => openMenu();
-ui.overlay.append(goText, ui.goSub, restart, toMenu);
+const goStats = el("button", "font-size:14px;padding:7px 18px;", "Stats", "nb"); goStats.onclick = () => openStats();
+ui.overlay.append(goText, ui.goSub, restart, goStats, toMenu);
 
 // items strip (inventory)
 const pSh = el("div", "width:clamp(46px,6vw,66px);flex:none;", "", "panel strip");
@@ -4586,6 +4888,7 @@ ui.sell.onclick = () => {
   const t = G.selected; if (!t) return;
   const refund = Math.round(t.cost * SELL_REFUND);
   world.gold += refund;
+  tracker.add(`sold.${t.src}`); tracker.add("income.refunds", refund);
   world.burst(t.x, t.y, t.hue, 14, 170); world.ring(t.x, t.y, t.hue, 34, 0.4, 3);
   world.text(t.x, t.y - 14, `+${refund}`, { color: "#ffe066", size: 13 });
   grid[t.row][t.col] = "empty";
@@ -4597,10 +4900,13 @@ ui.sell.onclick = () => {
 ui.selPanel = el("div", "position:absolute;left:10px;bottom:10px;max-width:min(340px,70%);max-height:calc(100% - 20px);flex-direction:column;align-items:flex-start;box-sizing:border-box;display:none;", "", "panel");
 ui.slotRow = el("div", "display:none;gap:6px;margin-top:6px;flex:none;");
 ui.selPanel.append(el("div", "", "Selected tower", "head"), ui.sel, ui.slotRow, ui.sell);
+ui.towerHover = el("div", "color:#c9d6f5;");
+ui.towerPanel = el("div", "position:absolute;left:10px;top:10px;max-width:min(340px,70%);display:none;pointer-events:none;", "", "panel");
+ui.towerPanel.append(ui.towerHover);
 ui.hover = el("div", "color:#c9d6f5;");
 ui.hoverPanel = el("div", "position:absolute;left:10px;top:10px;max-width:min(340px,70%);display:none;pointer-events:none;", "", "panel");
 ui.hoverPanel.append(el("div", "", "Enemy under cursor", "head"), ui.hover);
-stage.append(ui.selPanel, ui.hoverPanel, ui.overlay);
+stage.append(ui.selPanel, ui.hoverPanel, ui.towerPanel, ui.overlay);
 
 // an item being dragged follows the cursor while it is outside the level (inside, the canvas draws it)
 ui.dragGhost = el("div", "position:fixed;display:none;width:14px;height:14px;transform:translate(-50%,-50%) rotate(45deg);pointer-events:none;z-index:50;border:2px solid #fff;");
@@ -4673,6 +4979,7 @@ function resizeView() {
   const s = Math.max(mobileMQ.matches ? (view.w < view.h ? 0.1 : 0.6) : 0.5, Math.min(2, fit));   // fit the whole level (zoom in up to 2x); only very small screens scroll
   view.x *= s / view.s; view.y *= s / view.s; view.s = s;
   canvas.width = Math.round(view.w * dpr); canvas.height = Math.round(view.h * dpr);
+  g._sb = 0; g._sbStack.length = 0;                          // resizing resets the canvas state
   canvas.style.width = view.w + "px"; canvas.style.height = view.h + "px";
   clampView();
 }
@@ -4707,6 +5014,21 @@ function syncBox(box, spec, current) {                                         /
   cg.restore();
 }
 
+const desktopUI = () => !mobileMQ.matches && !(window.matchMedia && matchMedia("(pointer:coarse)").matches);
+// Fills `box` with a tower's name and colour and, when `full`, its HP and status, description and numbers. Rebuilt only when something it shows changes.
+function towerDetails(box, t, full) {
+  const pts = statPoints(t), key = `${t.uid}|${Object.values(pts)}|${t.hue}|${full}`;
+  if (box.dataset.k !== key) {
+    box.dataset.k = key;
+    const title = el("div", "font-weight:700;font-size:14px;color:#fff;", t.def.name);
+    title.append(el("span", `margin-left:6px;font-size:11.5px;color:${hsl(t.hue, 1, 70)};`, t.hue == null ? "white" : colorName(t.hue)));
+    box.head = full ? el("div", "color:#9fb0d8;font-size:11.5px;") : null;
+    box.replaceChildren(title, ...(full ? [box.head] : []));
+    if (full) { if (t.shopDef.text) box.append(towerText(t.shopDef, pts), statRow(pts)); else box.append(el("div", "margin-top:6px;", t.shopDef.desc)); }
+  }
+  if (full) setText(box.head, `HP ${Math.ceil(t.hp)}/${t.maxHp}` + (t.def.status ? ` · ${t.def.status(t)}` : "") +
+    (t.state === "dead" ? " · destroyed until the next wave" : t.state === "respawning" ? ` · respawning ${Math.ceil(t.rpDur - t.rp)}s` : ""));
+}
 function updateUI() {
   const hp = Math.max(0, Math.ceil(world.nexusHp)), frac = hp / NEXUS_HP;
   const hh = frac * 120, c1 = `hsl(${hh},100%,40%)`, c2 = `hsl(${hh},100%,62%)`, col = `hsl(${hh},100%,55%)`;
@@ -4774,19 +5096,7 @@ function updateUI() {
     ui.sel.textContent = `Moving ${G.moving.tw.def.name}: click a free square for it. Right-click or Esc to cancel.`;
     ui.sell.style.display = "none";
   } else if (t) {
-    const pts = statPoints(t), key = `${t.uid}|${Object.values(pts)}|${t.hue}`;
-    const head = `HP ${Math.ceil(t.hp)}/${t.maxHp}` + (t.def.status ? ` · ${t.def.status(t)}` : "") +
-      (t.state === "dead" ? " · destroyed until the next wave" : t.state === "respawning" ? ` · respawning ${Math.ceil(t.rpDur - t.rp)}s` : "");
-    if (ui.sel.dataset.k !== key) {                                    // rebuild the description only when its numbers change
-      ui.sel.dataset.k = key;
-      const title = el("div", "font-weight:700;font-size:14px;color:#fff;", t.def.name);
-      title.append(el("span", `margin-left:6px;font-size:11.5px;color:${hsl(t.hue, 1, 70)};`, t.hue == null ? "white" : colorName(t.hue)));
-      ui.selHead = el("div", "color:#9fb0d8;font-size:11.5px;");
-      ui.sel.replaceChildren(title, ui.selHead);
-      if (t.shopDef.text) ui.sel.append(towerText(t.shopDef, pts), statRow(pts));
-      else ui.sel.append(el("div", "margin-top:6px;", t.shopDef.desc));
-    }
-    setText(ui.selHead, head);
+    towerDetails(ui.sel, t, !desktopUI());                               // desktop: just the name here, the details show on hover (see below)
     ui.sell.style.display = "block";
     ui.sell.textContent = `Sell (+${Math.round(t.cost * SELL_REFUND)}g)`;
   } else {
@@ -4850,11 +5160,19 @@ function updateUI() {
     ui.hover.textContent = `${hov.def.name} · ${colorName(hov.hue)} · HP ${Math.ceil(hov.hp)}/${hov.maxHp} · tags: ${tags.length ? tags.join(", ") : "none"}`;
     ui.hoverPanel.style.display = "block";
   } else ui.hoverPanel.style.display = "none";
+  const hovT = !hov && !G.moving && desktopUI() && mouse.in ? world.towers.find((tw) => tw.col === Math.floor(mouse.x / CELL) && tw.row === Math.floor(mouse.y / CELL)) : null;
+  if (hovT) {                                                          // desktop: a tower's details show on hover only
+    towerDetails(ui.towerHover, hovT, true);
+    const ps = ui.towerPanel.style; ps.display = "block"; ps.left = "10px"; ps.right = "auto";
+    const box = ui.towerPanel.getBoundingClientRect(), cv = canvas.getBoundingClientRect(), size = CELL * view.s;
+    const tx = cv.left + view.ox - view.x + hovT.col * size, ty = cv.top + view.oy - view.y + hovT.row * size;
+    if (tx < box.right && tx + size > box.left && ty < box.bottom && ty + size > box.top) { ps.left = "auto"; ps.right = "10px"; }   // never cover the hovered tower
+  }
+  else ui.towerPanel.style.display = "none";
 
-  // tooltip: the hovered element (on touch screens only while the button is held down), else (desktop) the tower being placed / the shard being held
+  // tooltip: the hovered element (on touch screens only while the button is held down), else (desktop) the shard being held
   let tf = ui.tipFor;
   if (tf && !tf.anchor.isConnected) { ui.tipFor = null; tf = null; }
-  if (!tf && G.placing && !mobileMQ.matches && !(window.matchMedia && matchMedia("(pointer:coarse)").matches)) { const e = ui.towerBtns.find((x) => x.def === G.placing); if (e) tf = towerTip(G.placing, e.b); }
   const touchUI = mobileMQ.matches || (window.matchMedia && matchMedia("(pointer:coarse)").matches);
   if (!tf && G.held && !(drag && drag.moved) && (!touchUI || drag)) { const e = ui.itemBtns.find((x) => x.key === groupKey(G.held)); if (e) tf = itemTip(G.held, e.b); }
   if (tf) {
@@ -4907,18 +5225,22 @@ function doMove(c, r) {
   world.ring(ox, oy, 320, 36, 0.4, 3); world.burst(ox, oy, 320, 12, 150);
   world.ring(tw.x, tw.y, 320, 44, 0.5, 3); world.burst(tw.x, tw.y, 320, 14, 160);
   G.items = G.items.filter((x) => x !== m.item); itemVer++;
+  tracker.add(`itemsUsed.${m.item.kind}`); tracker.add(`moved.${tw.src}`);
   G.moving = null;
 }
+// Stats name for a tower: its shop colour (a crystal can't change it) and tier, e.g. "red.tier2".
+const towerSrc = (def) => `${hueKey(def.hue ?? null)}.tier${def.tier ?? 0}`;
 function makeTower(def, c, r) {                                          // a fresh tower of this type on cell (c, r)
   const tw = { def, col: c, row: r, x: (c + 0.5) * CELL, y: (r + 0.5) * CELL,
                hue: def.hue ?? null, range: def.baseStats.range * CELL, cost: def.cost, born: world.time,
-               hp: towerMaxHp(def), maxHp: towerMaxHp(def), state: "alive", uid: ++towerUid,
-               shopDef: def, slots: [], perm: noStats(), baseHue: def.hue ?? null,
+               hp: def.hp, maxHp: def.hp, state: "alive", uid: ++towerUid,
+               shopDef: def, slots: [], perm: noStats(), baseHue: def.hue ?? null, src: towerSrc(def),
                sockets: def.sockets ? Array(def.sockets).fill(null) : undefined };   // hue null = white
   applyStats(tw);
   return tw;
 }
 function removeWall(c, r) {                                        // a wall becomes open space
+  tracker.add("wallsRemoved");
   terrain[r][c] = " "; grid[r][c] = "empty";
   staticLayer.key = "";                                            // the cached floor must be redrawn
   rebuildField();                                                  // enemies may now have a new, shorter route
@@ -4929,6 +5251,7 @@ function removeWall(c, r) {                                        // a wall bec
 function removeWallQuiet(c, r) { terrain[r][c] = " "; grid[r][c] = "empty"; staticLayer.key = ""; }   // loading a save: no effects, the field is rebuilt once afterwards
 function useItemAt(it, c, r) {                                     // items that work on a map square (the wall remover)
   if (!ITEMS[it.kind].useCell(c, r, it)) return false;             // refused (it reported why): keep it
+  tracker.add(`itemsUsed.${it.kind}`);
   G.items = G.items.filter((x) => x !== it);
   G.held = null;
   itemVer++;
@@ -4938,6 +5261,7 @@ function useItem(tw, it, px, py) {
   const res = ITEMS[it.kind].use(tw, it, px, py);
   if (!res) return;                                          // refused (the item reported why): keep it
   if (res === "keep") { G.held = null; return; }              // started something that finishes later (the move packet): keep the item for now
+  tracker.add(`itemsUsed.${it.kind}`);
   G.items = G.items.filter((x) => x !== it);
   G.held = null;
   itemVer++;
@@ -5003,7 +5327,7 @@ function flyItemToInventory(p) {
 function flyCoinToGold(p) {
   const run = G, value = p.value;
   world.burst(p.x, p.y, PALETTE.yellow, 6, 100);
-  const land = () => { if (G !== run) return; world.gold += value; };               // a restart cancels coins still in flight
+  const land = () => { if (G !== run) return; world.gold += value; tracker.add("income.coins", value); };               // a restart cancels coins still in flight
   if (!document.body.animate) return land();
   const cr = canvas.getBoundingClientRect(), gr = ui.gold.getBoundingClientRect();
   const sx = cr.left + view.ox - view.x + p.x * view.s, sy = cr.top + view.oy - view.y + p.y * view.s;   // start: where it lies on the map
@@ -5140,6 +5464,7 @@ function chooseItem(i) {
   if (!pick || pick.chosen || performance.now() - pick.openedAt < PICK_ARM || !pick.cards[i]) return;
   pick.chosen = true;
   const { b, cv } = pick.cards[i], it = { ...pick.cards[i].it, id: ++itemId }, run = G;
+  tracker.add(`itemsPicked.${it.kind}`);
   const from = cv.getBoundingClientRect();                   // measured before the cards start to move
   G.offers.shift(); G.incoming.push(it);
   saveGame();                                                // saved at once: reloading can't re-roll or lose the choice
@@ -5285,6 +5610,7 @@ canvas.addEventListener("click", (ev) => {
     grid[r][c] = "tower";
     if (TERRAIN[terrain[r][c]].walk) rebuildField();                   // a tower on open space changes the route
     const tw = makeTower(def, c, r);
+    tracker.add(`built.${tw.src}`); tracker.add(`spent.${tw.src}`, def.cost);
     world.towers.push(tw);
     world.ring(tw.x, tw.y, tw.hue, tw.range * 0.6, 0.5, 3);            // placement animation
     world.burst(tw.x, tw.y, tw.hue, 12, 150);
@@ -5294,7 +5620,7 @@ canvas.addEventListener("click", (ev) => {
   }
 });
 window.addEventListener("keydown", (ev) => {
-  if (menu || G.victory) return;                             // no game shortcuts behind the main menu or the victory popup
+  if (menu || G.victory || statsEl) return;                  // no game shortcuts behind the main menu, the victory popup or the statistics panel
   if (G.pick) return pickKey(ev);                            // the reward screen takes the keyboard
   if (ev.code === "Space") { ev.preventDefault(); startWave(); }
   if (ev.code === "Escape") { G.placing = null; G.selected = null; G.held = null; G.moving = null; }
@@ -5327,6 +5653,7 @@ function saveGame() {
                                          slots: t.slots.map((x) => ({ ...x })), perm: { ...t.perm }, baseHue: t.baseHue })),
       cleared: (() => { const base = MAPS[mapIndex][mapVariant], out = []; terrain.forEach((row, r) => row.forEach((ch, c) => { if (base[r][c] === "W" && ch !== "W") out.push([c, r]); })); return out; })(),   // walls removed with a wall remover
       drops: world.drops.map((d) => ({ ...d })),
+      stats: tracker.dump(),
       enemies: world.enemies.filter((e) => !e.dead).map((e) => ({ id: e.def.id, wave: e.wave, hp: e.hp, maxHp: e.maxHp, hue: e.hue, dist: e.dist, age: e.age, atk: e.atk,
                                                                 tags: Object.fromEntries(Object.entries(e.tags).map(([k, v]) => [k, plain(v)])) })),
     };
@@ -5376,6 +5703,7 @@ function loadGame(i = mapIndex) {                                        // true
     typeBag = d.bags.typeBag.map(enemyDef); lastDef = d.bags.lastDef ? enemyDef(d.bags.lastDef) : null;
     autoWave = !!d.auto; speedIdx = Math.min(d.speed ?? 0, SPEEDS.length - 1);
     itemId = Math.max(itemId, d.itemId ?? 0); G.items = d.items; itemVer++;
+    if (d.stats) tracker.load(d.stats); else tracker.max("flag.partialSave", 1);   // a save from before the statistics: they start now and are incomplete
     G.offers = d.offers ?? []; G.offerT = PICK_DELAY;                   // an unanswered choice comes back with the same items
     for (const [wc, wr] of d.cleared ?? []) if (terrain[wr]?.[wc] === "W") removeWallQuiet(wc, wr);
     for (const st of d.towers) {
@@ -5462,7 +5790,8 @@ function showVictory() {
   go.type = out.type = "button";
   go.onclick = () => closeVictory(false);
   out.onclick = () => closeVictory(true);
-  btns.append(go, out);
+  const st = el("button", "", "Stats", "nb"); st.type = "button"; st.onclick = () => openStats();
+  btns.append(go, st, out);
   box.append(el("div", "", "★ ★ ★", "vic-star"), el("h2", "", "MAP BEATEN", "vic-title"),
              el("div", "", `You cleared all ${map.goal} waves of ${map.name}!`, "vic-sub"),
              el("div", "", "Keep going in infinite mode, or head back to the menu.", "vic-note"), btns);
@@ -5477,6 +5806,201 @@ function closeVictory(toMenu) {
   root.inert = false; acc = 0;
   if (toMenu) openMenu();                                    // openMenu saves the run, so "Continue" there resumes in infinite mode
 }
+
+/* ---- Statistics panel ---------------------------------------------------
+ * Opens from the Stats button (top bar), the game-over screen and the victory popup. The game is paused while it is open.
+ * It is built from tracker.tree(): STAT_CATS only supplies titles, grouping and number formats, so a new category that a tower
+ * starts reporting shows up by itself (under "Other") without touching this code. Figures like damage per second, hits per shot
+ * and each tower's share of the damage are worked out here, from the stored counters, never stored. */
+const STAT_GROUPS = ["Damage", "Kills and leaks", "Attacks", "Tower specials", "Defense", "Economy", "Building", "Items", "Run"];
+const STAT_CATS = {                                                       // fmt: n number (default) | g gold | t time | c cells
+  damage: ["Damage", "Damage dealt, by tower"], damageByEnemy: ["Damage", "Damage dealt, by enemy type"], damageByEnemyColor: ["Damage", "Damage dealt, by enemy colour"],
+  damageMatchup: ["Damage", "Damage dealt, by colour matchup"], damageKind: ["Damage", "Damage dealt, direct or over time"],
+  colorGain: ["Damage", "Extra damage from colour bonus, by tower"], colorLoss: ["Damage", "Damage lost to colour penalty, by tower"],
+  tagGain: ["Damage", "Extra damage from debuffs (e.g. Shock)"], tagLoss: ["Damage", "Damage lost to debuffs"],
+  overkill: ["Damage", "Overkill: damage beyond what was needed to kill"], devouredHp: ["Damage", "Health devoured (not counted as damage)"],
+  kills: ["Kills and leaks", "Kills, by tower"], killsByEnemy: ["Kills and leaks", "Kills, by enemy type"], killsByColor: ["Kills and leaks", "Kills, by enemy colour"],
+  leaks: ["Kills and leaks", "Leaks, by enemy type"], leaksByColor: ["Kills and leaks", "Leaks, by enemy colour"],
+  nexusDamage: ["Kills and leaks", "Nexus damage taken, by enemy type"], nexusHealed: ["Kills and leaks", "Nexus health restored, by tower"],
+  shots: ["Attacks", "Shots fired"], volleys: ["Attacks", "Volleys"], beams: ["Attacks", "Beam activations and lock-ons"], hits: ["Attacks", "Hits (enemies struck by a direct attack)"],
+  fizzles: ["Attacks", "Fizzles (attacks that lost their target)"], activeTime: ["Attacks", "Active time of continuous attacks", "t"],
+  chainJumps: ["Tower specials", "Chain lightning jumps"], throwbacks: ["Tower specials", "Enemies thrown back"], pushbacks: ["Tower specials", "Pushbacks"],
+  pushbackDistance: ["Tower specials", "Distance pushed back", "c"], devoured: ["Tower specials", "Enemies devoured"], payouts: ["Tower specials", "Siphon payouts"],
+  coinsDropped: ["Tower specials", "Coins dropped"], discharges: ["Tower specials", "Mender discharges"],
+  debuffs: ["Tower specials", "Debuffs applied, by type"], debuffsBy: ["Tower specials", "Debuffs applied, by tower"],
+  damageTaken: ["Defense", "Damage taken, by tower"], damageTakenBy: ["Defense", "Damage taken, by enemy type"], armorPrevented: ["Defense", "Damage stopped by armor"],
+  towersDestroyed: ["Defense", "Times destroyed"], respawns: ["Defense", "Respawns"], healing: ["Defense", "Tower health restored, by healer"], overheal: ["Defense", "Healing wasted (tower already full)"],
+  income: ["Economy", "Gold earned", "g"], spent: ["Economy", "Gold spent on towers", "g"],
+  built: ["Building", "Towers built"], sold: ["Building", "Towers sold"], moved: ["Building", "Towers moved"], wallsRemoved: ["Building", "Walls removed"],
+  itemsOffered: ["Items", "Items offered"], itemsPicked: ["Items", "Items chosen"], itemsUsed: ["Items", "Items used"], slotted: ["Items", "Slotted into a tower"],
+  unslotted: ["Items", "Taken back out"], dockings: ["Items", "Dockings"], dockedPoints: ["Items", "Stat points made permanent"],
+  wavesStarted: ["Run", "Waves started"], wavesCleared: ["Run", "Waves cleared"], enemiesSpawned: ["Run", "Enemies spawned, by type"], spawnedByColor: ["Run", "Enemies spawned, by colour"],
+  timeGame: ["Run", "Game time", "t"], timeReal: ["Run", "Play time, by game speed", "t"], peak: ["Run", "Records"],
+};
+const STAT_SEG = {                                                         // readable names for path segments that aren't towers, enemies or items
+  match: "Matching colour (x1.5)", opposite: "Opposite colour (x0.5)", neutral: "Neutral colour", white: "White / no colour", ignored: "Colour rule ignored", other: "Other / unattributed",
+  direct: "Direct hits", overTime: "Over time (beams, burns)", kills: "Enemy kills", coins: "Coins collected", refunds: "Tower sales", item: "Items",
+  hit: "Biggest single hit", gold: "Most gold held", enemies: "Most enemies alive at once", towers: "Most towers at once", x1: "Speed 1x", x2: "Speed 2x", x3: "Speed 3x",
+  fire: "Burn", sear: "Sear", slow: "Slow", frozen: "Frozen", deepfreeze: "Deep freeze", shock: "Shock", chill: "Chill", blocked: "Blocked", mark: "Mark", grav: "Gravity", stun: "Stun",
+  corrode: "Corrode", frost: "Frost stacks", thrown: "Thrown back",
+};
+const statCap = (k) => k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
+function statSeg(seg, parent) {                                            // one path segment -> its readable name
+  const tier = /^tier(\d+)$/.exec(seg);
+  if (tier) return TOWERS.find((d) => hueKey(d.hue ?? null) === parent && (d.tier ?? 0) === +tier[1])?.name ?? `${statCap(parent ?? "")} tier ${tier[1]}`;
+  if (seg in STAT_SEG) return STAT_SEG[seg];
+  const en = ENEMIES.find((d) => d.id === seg); if (en) return en.name;
+  if (seg in STATS) return parent === "dockedPoints" || parent === "slotted" || parent === "unslotted" ? `${STATS[seg].name} booster` : STATS[seg].name;
+  if (seg === "crystal") return "Colour crystal";
+  if (seg in ITEMS) return ITEMS[seg].name({ kind: seg });
+  return statCap(seg);
+}
+const statFmt = (v, f) => {
+  const a = Math.abs(v);
+  if (f === "t") { const h = Math.floor(v / 3600), m = Math.floor((v % 3600) / 60), s = Math.floor(v % 60); return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(s).padStart(2, "0")}s` : `${v.toFixed(1)}s`; }
+  let t;
+  const trim = (x) => x.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  if (a >= 1e9) t = trim((v / 1e9).toFixed(2)) + "B"; else if (a >= 1e6) t = trim((v / 1e6).toFixed(2)) + "M"; else if (a >= 1e4) t = trim((v / 1e3).toFixed(1)) + "k";
+  else if (a >= 100 || Number.isInteger(v)) t = String(Math.round(v)); else t = v.toFixed(a >= 10 ? 1 : 2).replace(/\.?0+$/, "");
+  return f === "g" ? t + "g" : f === "c" ? t + " cells" : t;
+};
+const statHue = (seg) => (seg in PALETTE ? `hsl(${PALETTE[seg]} 85% 60%)` : null);
+const statSrcName = (src) => { const [c, t] = src.split("."); return t ? statSeg(t, c) : statSeg(c, null); };
+
+let statsEl = null, statsRootWasInert = false;
+function statsNode(obj, path, f, parentTotal, parentHue) {                 // one collapsible branch (or a leaf row)
+  const out = document.createDocumentFragment(), peak = path === "peak" || path.startsWith("peak.");
+  const entries = Object.keys(obj).map((k) => [k, tracker.get(`${path}.${k}`)]).sort((a, b) => b[1] - a[1]);
+  for (const [k, total] of entries) {
+    const p = `${path}.${k}`, parentSeg = path.split(".").pop(), name = statSeg(k, parentSeg), hue = statHue(k) ?? parentHue;
+    const ff = peak ? (k === "gold" ? "g" : f) : f;
+    const head = (cls) => {
+      const row = el("div", "", "", cls);
+      row.append(el("span", "", name, "nm"), el("span", "", statFmt(total, ff), "v"));
+      if (!peak && parentTotal > 0) {
+        const share = total / parentTotal, bar = el("span", "", "", "bar");
+        bar.append(el("i", `width:${Math.max(1, Math.min(100, share * 100))}%;${hue ? `background:${hue};` : ""}`));
+        row.append(el("span", "", `${share >= 0.1 ? Math.round(share * 100) : (share * 100).toFixed(1)}%`, "pc"), bar);
+      }
+      return row;
+    };
+    if (typeof obj[k] === "number") { out.append(head("st-row")); continue; }
+    const d = el("details", "", "", "st-node"), sm = document.createElement("summary");
+    sm.className = "st-row"; sm.append(...head("st-sum").childNodes);
+    d.append(sm);
+    const inner = el("div", "", "", "st-kids"); inner.append(statsNode(obj[k], p, ff, total, hue)); d.append(inner);
+    out.append(d);
+  }
+  return out;
+}
+function statsTowerTable() {                                               // one row per tower type, built from several categories
+  const srcs = new Set();
+  for (const c of ["damage", "shots", "built", "spent", "kills", "damageTaken", "healing"]) for (const k of tracker.keys(c)) srcs.add(k.slice(c.length + 1));
+  const rows = [...srcs].map((s) => {
+    const dmg = tracker.get(`damage.${s}`), spent = tracker.get(`spent.${s}`);
+    return { s, built: tracker.get(`built.${s}`), shots: tracker.get(`shots.${s}`), hits: tracker.get(`hits.${s}`), dmg, kills: tracker.get(`kills.${s}`), spent, eff: spent > 0 ? dmg / spent : null };
+  }).sort((a, b) => b.dmg - a.dmg);
+  if (!rows.length) return null;
+  const total = tracker.get("damage"), tbl = document.createElement("table"); tbl.className = "st-tbl";
+  const th = (t) => el("th", "", t), td = (t) => el("td", "", t);
+  const hr = document.createElement("tr"); hr.append(th("Tower"), th("Built"), th("Shots"), th("Hits"), th("Damage"), th("Share"), th("Kills"), th("Spent"), th("Dmg / gold"));
+  tbl.append(hr);
+  for (const r of rows) {
+    const tr = document.createElement("tr"), name = td(statSrcName(r.s)), c = statHue(r.s.split(".")[0]); if (c) name.style.color = c;
+    tr.append(name, td(r.built ? statFmt(r.built) : "–"), td(r.shots ? statFmt(r.shots) : "–"), td(r.hits ? statFmt(r.hits) : "–"), td(statFmt(r.dmg)),
+              td(total > 0 ? `${Math.round((r.dmg / total) * 100)}%` : "–"), td(r.kills ? statFmt(r.kills) : "–"), td(r.spent ? statFmt(r.spent, "g") : "–"), td(r.eff == null ? "–" : r.eff.toFixed(1)));
+    tbl.append(tr);
+  }
+  const wrap = el("div", "", "", "st-scroll"); wrap.append(tbl); return wrap;
+}
+function openStats() {
+  if (statsEl) return;
+  ui.tipFor = null; tip.style.display = "none"; delete tip.dataset.k;
+  const tree = tracker.tree(), has = (c) => c in tree;
+  const box = el("div", "", "", "st-box"), head = el("div", "", "", "st-head"), body = el("div", "", "", "st-body");
+  const close = el("button", "", "Close", "nb"); close.type = "button"; close.onclick = closeStats;
+  const exp = el("button", "", "Expand all", "nb"), col = el("button", "", "Collapse all", "nb");
+  exp.type = col.type = "button";
+  exp.onclick = () => body.querySelectorAll("details").forEach((d) => (d.open = true));
+  col.onclick = () => body.querySelectorAll("details").forEach((d) => (d.open = false));
+  head.append(el("div", "", `Statistics · ${MAPS[mapIndex].name}`, "st-title"), exp, col, close);
+  // notices
+  const flags = tracker.tree("flag");
+  if (flags.partialSave) body.append(el("div", "", "This game was saved before statistics existed, so the figures only cover play since it was loaded.", "st-warn"));
+  if (flags.cheatPower || flags.cheatGodlike) body.append(el("div", "", `Modified run: ${[flags.cheatPower && "unlimited power", flags.cheatGodlike && "godlike"].filter(Boolean).join(" and ")} cheat used, so the figures are not a fair record.`, "st-warn"));
+  // highlights (worked out here, not stored)
+  const dmg = tracker.get("damage"), kills = tracker.get("kills"), real = tracker.get("timeReal"), game = tracker.get("timeGame"), spent = tracker.get("spent");
+  const shots = tracker.get("shots"), hits = tracker.get("hits"), leaks = tracker.get("leaks");
+  const hl = [["Damage dealt", statFmt(dmg)], ["Kills", statFmt(kills)], ["Leaked", statFmt(leaks)], ["Waves cleared", statFmt(tracker.get("wavesCleared"))],
+              ["Play time", statFmt(real, "t")], ["Damage / second", game > 0 ? statFmt(dmg / game) : "–"], ["Damage / gold spent", spent > 0 ? (dmg / spent).toFixed(1) : "–"],
+              ["Hits per shot", shots > 0 ? (hits / shots).toFixed(2) : "–"], ["Gold earned", statFmt(tracker.get("income"), "g")], ["Most gold held", statFmt(tracker.get("peak.gold"), "g")],
+              ["Biggest hit", statFmt(tracker.get("peak.hit"))], ["Nexus damage taken", statFmt(tracker.get("nexusDamage"))]];
+  const grid = el("div", "", "", "st-hl");
+  for (const [k, v] of hl) { const c = el("div", "", "", "st-card"); c.append(el("div", "", v, "cv"), el("div", "", k, "ck")); grid.append(c); }
+  body.append(grid);
+  const tt = statsTowerTable();
+  if (tt) { body.append(el("div", "", "By tower", "st-h")); body.append(tt); }
+  if (!Object.keys(tree).filter((k) => k !== "flag").length) body.append(el("div", "", "Nothing recorded yet. Build a tower and start a wave.", "st-warn"));
+  // categories, grouped; unknown categories are listed under "Other" automatically
+  const groups = new Map(STAT_GROUPS.map((g) => [g, []]));
+  for (const c of Object.keys(tree)) {
+    if (c === "flag") continue;
+    const [g, label, f] = STAT_CATS[c] ?? ["Other", statCap(c), "n"];
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push({ c, label, f: f ?? "n" });
+  }
+  const order = Object.keys(STAT_CATS);
+  for (const [g, cats] of groups) {
+    if (!cats.length) continue;
+    cats.sort((a, b) => (order.indexOf(a.c) + 1 || 999) - (order.indexOf(b.c) + 1 || 999));
+    body.append(el("div", "", g, "st-h"));
+    for (const { c, label, f } of cats) {
+      const total = tracker.get(c), d = el("details", "", "", "st-node st-cat"), sm = document.createElement("summary"); sm.className = "st-row";
+      sm.append(el("span", "", label, "nm"), el("span", "", c === "peak" ? "" : statFmt(total, f), "v"));
+      d.append(sm);
+      const inner = el("div", "", "", "st-kids");
+      if (typeof tree[c] === "number") inner.append(el("div", "", `${statFmt(tree[c], f)}`, "st-row"));
+      else inner.append(statsNode(tree[c], c, f, c === "peak" ? 0 : total, null));
+      d.append(inner); body.append(d);
+    }
+  }
+  box.append(head, body);
+  statsEl = el("div", "", "", "st-ov"); statsEl.setAttribute("role", "dialog"); statsEl.setAttribute("aria-modal", "true"); statsEl.setAttribute("aria-label", "Statistics");
+  statsEl.append(box);
+  statsEl.onkeydown = (ev) => { if (ev.code === "Escape") { ev.stopPropagation(); closeStats(); } };
+  statsEl.onclick = (ev) => { if (ev.target === statsEl) closeStats(); };
+  statsRootWasInert = root.inert; root.inert = true;
+  document.body.append(statsEl);
+  close.focus();
+}
+function closeStats() {
+  if (!statsEl) return;
+  statsEl.remove(); statsEl = null; root.inert = statsRootWasInert; acc = 0;
+}
+style.textContent += `
+  .st-ov{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;background:rgba(3,4,9,.86)}
+  .st-box{width:min(760px,100%);max-height:100%;display:flex;flex-direction:column;border-radius:12px;background:#080b1a;border:1px solid rgba(0,229,255,.55);box-shadow:0 0 28px rgba(0,229,255,.25);color:#c9d6f5;font-size:13px}
+  .st-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid rgba(0,229,255,.25);flex:none;flex-wrap:wrap}
+  .st-title{flex:1;font-weight:800;font-size:16px;color:#00e5ff;text-shadow:0 0 10px rgba(0,229,255,.6);min-width:140px}
+  .st-body{overflow:auto;padding:10px 12px 16px;flex:1;min-height:0}
+  .st-h{margin:16px 0 4px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;font-size:11px;color:#7f8fb5}
+  .st-warn{margin:6px 0;padding:8px 10px;border-radius:8px;background:rgba(255,224,102,.1);border:1px solid rgba(255,224,102,.4);color:#ffe066}
+  .st-hl{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;margin-top:6px}
+  .st-card{padding:7px 9px;border-radius:8px;background:rgba(0,229,255,.06);border:1px solid rgba(0,229,255,.2)}
+  .st-card .cv{font-weight:800;font-size:17px;color:#fff;font-variant-numeric:tabular-nums}.st-card .ck{font-size:11px;color:#7f8fb5}
+  .st-scroll{overflow-x:auto}.st-tbl{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+  .st-tbl th{font-size:11px;color:#7f8fb5;text-align:right;font-weight:700;padding:3px 6px;white-space:nowrap}.st-tbl td{text-align:right;padding:3px 6px;white-space:nowrap}
+  .st-tbl th:first-child,.st-tbl td:first-child{text-align:left}.st-tbl tr+tr td{border-top:1px solid rgba(255,255,255,.06)}
+  .st-node>summary{list-style:none;cursor:pointer}.st-node>summary::-webkit-details-marker{display:none}
+  .st-node>summary::before{content:"\\25B8";display:inline-block;width:14px;color:#7f8fb5;flex:none}.st-node[open]>summary::before{content:"\\25BE"}
+  .st-row{display:flex;align-items:center;gap:8px;padding:3px 4px;border-radius:5px;font-variant-numeric:tabular-nums}
+  .st-row:hover{background:rgba(255,255,255,.05)}
+  .st-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.st-row .v{font-weight:700;color:#fff}.st-row .pc{width:42px;text-align:right;color:#7f8fb5;font-size:11px}
+  .st-row .bar{width:60px;height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;flex:none}.st-row .bar i{display:block;height:100%;background:#00e5ff;border-radius:3px}
+  .st-cat>summary{font-weight:700}.st-kids{margin-left:14px;padding-left:6px;border-left:1px solid rgba(255,255,255,.08)}
+  .st-kids .st-kids .nm{color:#a9b8de}
+  @media (max-width:520px){.st-row .bar{width:34px}.st-hl{grid-template-columns:repeat(2,1fr)}}
+`;
 
 /* ---- Main menu ----------------------------------------------------------
  * One row per map in MAPS. The game is frozen while the menu is open. Each map keeps its own saved run.
@@ -5519,6 +6043,9 @@ style.textContent += `
   .cbtn.sm{width:48px;height:48px}
   .cbtn.sm canvas{width:34px;height:34px}
   .menu-list{display:flex;flex-direction:column;gap:10px}
+  .menu-sec{margin:8px 0 -2px;font-size:11px;font-weight:700;letter-spacing:.28em;text-transform:uppercase;color:#7f93c4}
+  .menu-sec:first-child{margin-top:0}
+  .menu-none{padding:8px 4px;font-size:12px;font-style:italic;color:#4f5f88}
   .map-row{display:flex;align-items:center;gap:14px;padding:10px 14px;border:1px solid rgba(0,229,255,.4);border-radius:10px;background:linear-gradient(90deg,#0e1731,#080b18);box-shadow:0 0 16px rgba(0,229,255,.14)}
   .map-row canvas{flex:none;display:block;border:1px solid #1f3a6e;border-radius:4px}
   .map-info{flex:1;min-width:0}
@@ -5671,6 +6198,10 @@ function runCheat(raw) {
     cheatBeaten.add(MAPS[i].id); if (i < COLOR_RUNS.length) cheatRuns.add(COLOR_RUNS[i]);
     return `${MAPS[i].name} beaten (until the page reloads).`;
   }
+  if (code === "UNLOCKINGS") {                               // every map beaten, so everything opens through the normal unlock rules
+    MAPS.forEach((m, i) => { cheatBeaten.add(m.id); if (i < COLOR_RUNS.length) cheatRuns.add(COLOR_RUNS[i]); });
+    return "All maps beaten (until the page reloads).";
+  }
   if (code === "UNLIMITED POWER") { CHEATS.power = true; return "Towers deal 100x damage."; }
   if (code === "GODLIKE") { CHEATS.godlike = true; return "The nexus takes no damage."; }
   if (code === "NORMAL") { CHEATS.power = CHEATS.godlike = false; return "Modifiers reset."; }
@@ -5690,15 +6221,25 @@ function cheatBox() {
   return box;
 }
 let menuParts = null, drawnMobile = null;                    // the pieces of the open menu, and which layout it was drawn for
+function menuSections() {                                    // the list: a small capitals heading per section, its maps under it
+  const out = [];
+  for (const sec of SECTIONS) {
+    out.push(el("div", "", sec.name, "menu-sec"));
+    const maps = MAPS.map((def, i) => [def, i]).filter(([def]) => def.section === sec.id);
+    if (maps.length) out.push(...maps.map(([def, i]) => menuRow(def, i)));
+    else out.push(el("div", "", "No maps yet", "menu-none"));
+  }
+  return out;
+}
 function refreshMenu() {                                     // redraw the buttons and the map list without touching the title or the code box
   if (!menuParts || !menuParts.colors.isConnected) return drawMenu();
   const c = colorButtons(); menuParts.colors.replaceWith(c); menuParts.colors = c;
-  menuParts.list.replaceChildren(...MAPS.map(menuRow));
+  menuParts.list.replaceChildren(...menuSections());
 }
 function drawMenu() {
   drawnMobile = mobileMQ.matches;
   const box = el("div", "", "", "menu-box"), list = el("div", "", "", "menu-list");
-  list.append(...MAPS.map(menuRow));
+  list.append(...menuSections());
   const title = el("h1", "", GAME_NAME, "menu-title");
   title.onclick = () => {                                    // ten quick clicks open the secret box
     const now = performance.now();
@@ -5744,6 +6285,8 @@ let last = performance.now(), acc = 0, lastUI = 0;
 const perf = { sum: 0, n: 0 };                               // rolling frame-time sample for the adaptive glow
 function setGlow(level, auto) {
   GLOW.level = (level + GLOW.names.length) % GLOW.names.length;
+  if (GLOW.level === 0 && !BLOOM.ok) GLOW.level = 1;                 // no WebGL: skip Bloom
+  BLOOM.show(GLOW.level === 0);
   perf.sum = perf.n = 0;
   note(`Glow: ${GLOW.names[GLOW.level]}${auto ? " (auto, to keep the frame rate up)" : ""}`);
 }
@@ -5753,9 +6296,9 @@ function frame(now) {
   last = now;
   if (raw < 100) {                                           // ignore tab-switch hiccups; step glow down if we average below ~40 fps
     perf.sum += raw; perf.n++;
-    if (perf.n >= 90) { if (perf.sum / perf.n > 25 && GLOW.level < GLOW.names.length - 1) setGlow(GLOW.level + 1, true); else perf.sum = perf.n = 0; }
+    if (perf.n >= 90) { if (perf.sum / perf.n > 25 && GLOW.level < GLOW.names.length - 1) setGlow(GLOW.level === 0 ? GLOW.names.length - 1 : GLOW.level + 1, true); else perf.sum = perf.n = 0; }   // (Bloom too slow: straight to no glow)
   }
-  if (menu || G.victory) acc = 0;                             // paused on the main menu / victory popup
+  if (menu || G.victory || statsEl) acc = 0;                  // paused on the main menu / victory popup / statistics panel
   else if (G.pick) { acc = 0; drawPickIcons(now / 1000); }    // paused on the reward screen
   else if (!G.over) {
     acc += fd * SPEEDS[speedIdx];
@@ -5767,6 +6310,13 @@ function frame(now) {
   if (G.msgT > 0) G.msgT -= fd;
   if (G.shake > 0) G.shake = Math.max(0, G.shake - fd);
   render();
+  if (GLOW.level === 0 && BLOOM.ok) {                         // Bloom: the base frame is done; draw it again with only the glowing things, then blur that layer and add it
+    BLOOM.upload(canvas, 0);
+    glowPass = true; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height);
+    try { render(); } finally { glowPass = false; }
+    BLOOM.upload(canvas, 1);
+    BLOOM.draw(canvas);
+  }
   if (now - lastUI >= 33) { lastUI = now; updateUI(); }      // DOM/UI at ~30 Hz is plenty
   requestAnimationFrame(frame);
 }
