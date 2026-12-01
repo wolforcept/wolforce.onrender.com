@@ -3262,6 +3262,8 @@ const TERRAIN = {
 const emptyBoard = () => Array.from({ length: 10 }, (_, r) => (r === 0 ? "S" + " ".repeat(9) : r === 9 ? " ".repeat(9) + "G" : " ".repeat(10)));
 // `nexusHp`: the nexus's total health on the map (every enemy that reaches it costs 1).
 // `colors`: the colours in play on the map (towers, power-ups and enemy waves; white is always allowed): red, blue, yellow, green.
+// `unlocks`: what beating the map hands out, shown as picture-only icons on the map's menu row (a map with nothing to hand out leaves it out). Each entry has a
+//   `type` that UNLOCK_TYPES (menu code) knows how to draw. This list is only for the menu: the unlocking itself still happens in markBeaten() / setUnlocked().
 // `after`: the id of the map that must be beaten first (leave it out for a map that is open from the start). Beating Map 4 unlocks every map after it.
 // Map 1: a plain corner three cells wide (space = path, W = wall; no platforms): the spawner in the top left, the path runs right along the top, then down the right side to the nexus.
 const map1Board = () => [
@@ -3353,13 +3355,13 @@ const map5DesktopBoard = () => [
   "         WW         ",
   "         WW         ",
 ];
-const SECTIONS = [{ id: "tutorial", name: "Tutorial" }, { id: "easy", name: "Easy" }, { id: "medium", name: "Medium" }, { id: "hard", name: "Hard" }];   // the headings of the main menu list; a map says which one it is in with section
+const SECTIONS = [{ id: "tutorial", name: "Warmup" }, { id: "easy", name: "Easy" }, { id: "medium", name: "Medium" }, { id: "hard", name: "Hard" }];   // the headings of the main menu list; a map says which one it is in with section
 const MAPS = [
-  { id: "tut-red",    section: "tutorial", name: "Map 1 · Red",    goal: 20, nexusHp: 20, colors: ["red"], desktop: map1Board(), mobile: map1Board() },
-  { id: "tut-blue",   section: "tutorial", name: "Map 2 · Blue",   goal: 50, nexusHp: 100, after: "tut-red", colors: ["red", "blue"], desktop: map2Board(), mobile: map2Board() },   // goals other than Map 1's are placeholders
-  { id: "tut-yellow", section: "tutorial", name: "Map 3 · Yellow", goal: 50, nexusHp: 100, after: "tut-blue", colors: ["red", "blue", "yellow"], desktop: zigzagBoard(), mobile: zigzagBoard() },
-  { id: "tut-green",  section: "tutorial", name: "Map 4 · Green",  goal: 50, nexusHp: 100, after: "tut-yellow", colors: ["red", "blue", "yellow", "green"], desktop: blobsBoard(), mobile: blobsBoard() },
-  { id: "map1", section: "easy", name: "Map 5", goal: 50, nexusHp: 100, after: "tut-green", colors: ["red", "blue", "yellow", "green"], desktop: map5DesktopBoard(), mobile: map5MobileBoard() },   // unlocked by beating Map 4; beating it unlocks the purple towers
+  { id: "tut-red",    section: "tutorial", name: "The Bend",    goal: 20, nexusHp: 20, colors: ["red"], unlocks: [{ type: "towers", set: "blue" }], desktop: map1Board(), mobile: map1Board() },
+  { id: "tut-blue",   section: "tutorial", name: "Roundabout",  goal: 50, nexusHp: 100, after: "tut-red", colors: ["red", "blue"], unlocks: [{ type: "towers", set: "yellow" }], desktop: map2Board(), mobile: map2Board() },   // goals other than Map 1's are placeholders
+  { id: "tut-yellow", section: "tutorial", name: "Zigzag",      goal: 50, nexusHp: 100, after: "tut-blue", colors: ["red", "blue", "yellow"], unlocks: [{ type: "towers", set: "green" }], desktop: zigzagBoard(), mobile: zigzagBoard() },
+  { id: "tut-green",  section: "tutorial", name: "Rockslide",   goal: 50, nexusHp: 100, after: "tut-yellow", colors: ["red", "blue", "yellow", "green"], desktop: blobsBoard(), mobile: blobsBoard() },
+  { id: "map1", section: "easy", name: "Fortress", goal: 50, nexusHp: 100, after: "tut-green", colors: ["red", "blue", "yellow", "green"], unlocks: [{ type: "towers", set: "purple" }], desktop: map5DesktopBoard(), mobile: map5MobileBoard() },   // unlocked by beating Map 4; beating it unlocks the purple towers
 ];
 const allowedHues = () => MAPS[mapIndex].colors.map((n) => PALETTE[n]);                       // hues in play on the current map
 const hueAllowed = (h) => h == null || allowedHues().includes(h);                              // white (null) is always allowed
@@ -5737,8 +5739,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
  * Beaten map ids are kept in localStorage under BEATEN_KEY. */
 const BEATEN_KEY = "colorTD.beaten.v1";
 function beatenList() { try { const a = JSON.parse(localStorage.getItem(BEATEN_KEY)); return Array.isArray(a) ? a : []; } catch (err) { return []; } }
-const cheatBeaten = new Set(), cheatRuns = new Set();               // maps and colour runs "beaten" by cheat codes: held in memory only, never written to storage
-const isBeaten = (id) => beatenList().includes(id) || cheatBeaten.has(id);
+const isBeaten = (id) => beatenList().includes(id);               // (the unlock codes call markBeaten() like a real win, so they are saved too)
 const lockedBy = (def) => { const m = def.after && MAPS.find((x) => x.id === def.after); return m && !isBeaten(m.id) ? m : null; };   // the map to beat first, or null when open
 function markBeaten(id) {
   try { const a = beatenList(); if (!a.includes(id)) { a.push(id); localStorage.setItem(BEATEN_KEY, JSON.stringify(a)); } } catch (err) { /* storage unavailable: the popup still works */ }
@@ -6039,6 +6040,8 @@ style.textContent += `
   .cbtn .lock{position:absolute;right:4px;bottom:2px;font-size:13px;line-height:1}
   .cbtn:hover:not(:disabled){border-color:var(--c);box-shadow:0 0 20px var(--c)}
   .cbtn:disabled{cursor:default;opacity:.4;filter:grayscale(.8);box-shadow:none}
+  .cbtn.shut{--c:#2a3558;color:#7a84a6;border-color:#2a3558;box-shadow:none;opacity:1;filter:none}
+  .cbtn.shut svg{width:26px;height:26px;fill:#7a84a6;stroke:#7a84a6}
   .cbtn.sel{box-shadow:0 0 20px var(--c),inset 0 0 12px var(--c)}
   .cbtn.sm{width:48px;height:48px}
   .cbtn.sm canvas{width:34px;height:34px}
@@ -6046,15 +6049,23 @@ style.textContent += `
   .menu-sec{margin:8px 0 -2px;font-size:11px;font-weight:700;letter-spacing:.28em;text-transform:uppercase;color:#7f93c4}
   .menu-sec:first-child{margin-top:0}
   .menu-none{padding:8px 4px;font-size:12px;font-style:italic;color:#4f5f88}
-  .map-row{display:flex;align-items:center;gap:14px;padding:10px 14px;border:1px solid rgba(0,229,255,.4);border-radius:10px;background:linear-gradient(90deg,#0e1731,#080b18);box-shadow:0 0 16px rgba(0,229,255,.14)}
-  .map-row canvas{flex:none;display:block;border:1px solid #1f3a6e;border-radius:4px}
-  .map-info{flex:1;min-width:0}
+  .map-row{position:relative;overflow:hidden;min-height:104px;box-sizing:border-box;display:flex;align-items:center;gap:14px;padding:10px 14px;border:1px solid rgba(0,229,255,.4);border-radius:10px;background:linear-gradient(90deg,#0e1731,#080b18);box-shadow:0 0 16px rgba(0,229,255,.14)}
+  .map-row canvas{flex:none;display:block}
+  .map-row .map-thumb{position:absolute;left:0;top:0;height:100%;width:auto;max-width:55%;opacity:.85;pointer-events:none;
+        -webkit-mask-image:linear-gradient(90deg,#000 35%,transparent 100%);mask-image:linear-gradient(90deg,#000 35%,transparent 100%)}
+  .map-info{position:relative;z-index:1;flex:1;min-width:0;margin-left:92px;text-shadow:0 0 6px #080b18,0 0 10px #080b18}
+  .map-actions{position:relative;z-index:1}
   .map-name{font-size:18px;font-weight:800;color:#e6f1ff}
   .map-row.locked{opacity:.45;filter:grayscale(.7)}
-  .map-row.beaten{border-color:#ffe14d;box-shadow:0 0 16px rgba(255,225,77,.3)}
   .map-state{font-size:12.5px;color:#9fb0d8;margin-top:2px}
   .map-beaten{color:#ffe14d}
-  .map-actions{flex:none;display:flex;gap:8px}
+  .map-actions{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+  .map-btns{display:flex;gap:8px}
+  .map-unlocks{display:flex;gap:6px}
+  .map-unlock{position:relative;width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:#060a16;border:1px solid #2a3558}
+  .map-row .map-unlock canvas{border:0;width:26px;height:26px}
+  .map-unlock.shut canvas{filter:grayscale(1) brightness(.8)}
+  .map-unlock.open{border-color:var(--c);box-shadow:0 0 12px var(--c)}
   .map-actions .nb{padding:9px 18px;font-weight:700;font-size:14px;touch-action:manipulation}
   .map-actions .main{border-color:#39ff88;color:#39ff88;box-shadow:0 0 12px rgba(57,255,136,.35)}
   .map-actions .warn{border-color:#ff3b6b;color:#ff3b6b}
@@ -6064,29 +6075,51 @@ style.textContent += `
     .cbtn{width:58px;height:58px}
     .cbtn canvas{width:40px;height:40px}
     .map-row{gap:10px;padding:9px 10px}
-    .map-actions{flex-direction:column;gap:6px}
+    .map-info{margin-left:56px}
+    .map-btns{flex-direction:column;gap:6px}
     .map-actions .nb{padding:8px 10px;font-size:13px;min-width:92px}
   }
 `;
-// A small picture of the layout that will be played.
+// The layout that will be played, drawn as the row's background: it sits on the left, fills the row's height and fades out towards the right (see .map-thumb).
 function mapThumb(rows) {
-  const H_PX = 76, W_PX = 76, cell = Math.min(W_PX / rows[0].length, H_PX / rows.length);
+  const cell = Math.min(120 / rows.length, 240 / rows[0].length), W_PX = cell * rows[0].length, H_PX = cell * rows.length;
   const cv = document.createElement("canvas"), c = cv.getContext("2d");
-  cv.width = W_PX * dpr; cv.height = H_PX * dpr; cv.style.cssText = `width:${W_PX}px;height:${H_PX}px;`;
-  c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = "#04060d"; c.fillRect(0, 0, W_PX, H_PX);
-  const x0 = (W_PX - cell * rows[0].length) / 2, y0 = (H_PX - cell * rows.length) / 2;
+  cv.className = "map-thumb"; cv.width = Math.ceil(W_PX * dpr); cv.height = Math.ceil(H_PX * dpr);   // the canvas has exactly the map's proportions; CSS scales it to the row's height
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
   const col = { " ": "#0d2233", P: "#5b3a92", W: "#2b3770", S: "#39ff88", G: "#ff3bd4" };
-  rows.forEach((row, r) => [...row].forEach((ch, x) => { c.fillStyle = col[ch]; c.fillRect(x0 + x * cell, y0 + r * cell, cell - 0.4, cell - 0.4); }));
+  rows.forEach((row, r) => [...row].forEach((ch, x) => { c.fillStyle = col[ch]; c.fillRect(x * cell, r * cell, cell - 0.4, cell - 0.4); }));
   return cv;
+}
+/* What a map hands out when it is beaten, drawn as picture-only icons under its buttons: no names or text, so nothing is spoiled.
+ * Until the map is beaten the icon is black and white with a lock; afterwards it is just the icon in colour, with no lock.
+ * Each entry of a map's `unlocks` has a `type`; UNLOCK_TYPES says how that type is drawn: icon(entry) -> a picture, hue(entry) -> its colour, label(entry) -> a
+ * name shown only once it is earned. A new kind of reward (anything that isn't a tower set) just adds a type here and uses it in MAPS. */
+const UNLOCK_TYPES = { towers: { icon: (u) => setIcon(u.set, 28), hue: (u) => SET_HUE[u.set], label: (u) => `${cap(u.set)} towers` } };
+const LOCK_SVG = '<svg viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7.5" rx="1.6"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke-width="1.7" stroke-linecap="round"/></svg>';
+function unlockIcons(def) {
+  const box = el("div", "", "", "map-unlocks"), earned = isBeaten(def.id);
+  for (const u of def.unlocks ?? []) {
+    const type = UNLOCK_TYPES[u.type]; if (!type) continue;
+    const item = el("div", `--c:${hsl(type.hue(u))};`, "", "map-unlock " + (earned ? "open" : "shut"));
+    item.setAttribute("role", "img"); item.setAttribute("aria-label", earned ? `${type.label(u)} unlocked` : "Locked reward");
+    if (earned) item.title = `${type.label(u)} unlocked`;                // no tooltip while locked: nothing to spoil
+    item.append(type.icon(u));
+    box.append(item);
+  }
+  return box.childElementCount ? box : null;
 }
 function menuRow(def, i) {
   const lock = lockedBy(def), run = lock ? null : runInfo(i), row = el("div", "", "", "map-row" + (isBeaten(def.id) ? " beaten" : "") + (lock ? " locked" : ""));
-  const info = el("div", "", "", "map-info"), actions = el("div", "", "", "map-actions");
+  const info = el("div", "", "", "map-info"), actions = el("div", "", "", "map-actions"), btns = el("div", "", "", "map-btns");
+  actions.append(btns);
   info.append(el("div", "", def.name, "map-name"),
               el("div", "", lock ? `🔒 Beat ${lock.name} to unlock` : def.goal ? `${def.goal} waves` + (def.nexusHp ? ` - ${def.nexusHp} hp` : "") : "", "map-state"),
               el("div", "", !lock && isBeaten(def.id) ? "★ Beaten" : "\u00a0", "map-state map-beaten"));   // the line is always there (a blank one when not beaten) so the row never changes height
-  const button = (text, cls, fn) => { const b = el("button", "", text, `nb ${cls}`); b.type = "button"; b.onclick = fn; actions.append(b); return b; };
-  if (lock) { /* locked: no buttons */ }
+  const button = (text, cls, fn) => { const b = el("button", "", text, `nb ${cls}`); b.type = "button"; b.onclick = fn; btns.append(b); return b; };
+  const rewards = unlockIcons(def); if (rewards) actions.append(rewards);       // under the buttons
+  if (lock) {                                               // locked: no buttons, but an invisible Play keeps the space, so the unlock icon sits at the same place in every row
+    const ph = button("Play", "main", () => {}); ph.style.visibility = "hidden"; ph.disabled = true; ph.tabIndex = -1; ph.setAttribute("aria-hidden", "true");
+  }
   else if (!run) button("Play", "main", () => startRun(i));
   else {
     button("Continue", "main", () => continueRun(i));
@@ -6107,7 +6140,7 @@ function menuRow(def, i) {
  * markColorRunBeaten("red") and so on, which stores it under COLOR_RUNS_KEY and unlocks the next button. */
 const COLOR_RUNS = ["red", "blue", "yellow", "green"], COLOR_RUNS_KEY = "colorTD.colorRuns.v1";
 function colorRunsBeaten() { try { const a = JSON.parse(localStorage.getItem(COLOR_RUNS_KEY)); return Array.isArray(a) ? a : []; } catch (err) { return []; } }
-const colorRunOpen = (i) => i === 0 || colorRunsBeaten().includes(COLOR_RUNS[i - 1]) || cheatRuns.has(COLOR_RUNS[i - 1]);
+const colorRunOpen = (i) => i === 0 || colorRunsBeaten().includes(COLOR_RUNS[i - 1]);
 function markColorRunBeaten(name) { try { const a = colorRunsBeaten(); if (COLOR_RUNS.includes(name) && !a.includes(name)) { a.push(name); localStorage.setItem(COLOR_RUNS_KEY, JSON.stringify(a)); } } catch (err) { /* storage unavailable */ } }
 /* ---- Tower sets: what the four buttons hold ----------------------------------
  * A set is the three towers of one colour. The four buttons are loadout slots: the sets in them are the towers the game offers.
@@ -6129,8 +6162,8 @@ function saveLoadout(a) { loadoutCache = a; try { localStorage.setItem(LOADOUT_K
 function loadoutHues() { return loadout().filter((n, i) => colorRunOpen(i)).map((n) => SET_HUE[n]); }   // the colours of the sets in the slots that are unlocked: the tower strip shows exactly these towers
 const swapPool = () => TOWER_SETS.filter((n) => setUnlocked(n) && !loadout().includes(n));
 const cap = (n) => n[0].toUpperCase() + n.slice(1);
-function setIcon(name) {                                     // the set's tier 1 tower, drawn like the tower strip does
-  const S = 56, def = TOWERS.find((d) => d.hue === SET_HUE[name] && d.tier === 1), cv = document.createElement("canvas");
+function setIcon(name, S = 56) {                                     // the set's tier 1 tower, drawn like the tower strip does
+  const def = TOWERS.find((d) => d.hue === SET_HUE[name] && d.tier === 1), cv = document.createElement("canvas");
   cv.width = S * dpr; cv.height = S * dpr;
   const cg = cv.getContext("2d"); cg.dpr = 0.25; cg.setTransform(dpr * S / 40, 0, 0, dpr * S / 40, 0, 0); cg.translate(20, 20);
   try { def.draw({ def, x: 0, y: 0, hue: def.hue ?? null, aim: 0, age: 1, flash: 0, cd: 0, range: 0, sockets: def.sockets ? Array(def.sockets).fill(null) : undefined }, cg); }
@@ -6144,7 +6177,7 @@ function colorButtons() {
   const button = (name, cls) => { const b = el("button", `--c:${hsl(SET_HUE[name])};`, "", `nb cbtn ${cls}`); b.type = "button"; b.append(setIcon(name)); return b; };
   function fillPanel() {                                     // what the panel says for the open slot
     const slot = loadout()[swapSlot], pool = swapPool(), box = el("div", "", "", "swap-box");
-    if (!pool.length) box.append(el("div", "", "No other colours unlocked yet. Beat Map 5 to unlock the purple towers.", "swap-label"));
+    if (!pool.length) box.append(el("div", "", "Nothing to see here yet.", "swap-label"));
     else {
       const picks = el("div", "", "", "swap-row");
       for (const name of pool) {
@@ -6152,19 +6185,21 @@ function colorButtons() {
         b.onclick = () => { const l = [...loadout()]; l[swapSlot] = name; saveLoadout(l); swapSlot = null; panel.classList.remove("open"); fill(); };
         picks.append(b);
       }
-      box.append(el("div", "", `Swap ${cap(slot)} for:`, "swap-label"), picks);
+      box.append(picks);                                       // just the symbols (each button still has its title / aria-label)
     }
     inner.replaceChildren(box);
   }
   function fill() {
     row.replaceChildren();
     loadout().forEach((name, i) => {
-      const open = colorRunOpen(i), b = button(name, i === swapSlot ? "sel" : "");
+      const open = colorRunOpen(i);
+      let b;
+      if (open) b = button(name, i === swapSlot ? "sel" : "");
+      else { b = el("button", "", "", "nb cbtn shut"); b.type = "button"; b.innerHTML = LOCK_SVG; }   // locked: a grey padlock and nothing else (no tower, no colour)
       b.disabled = !open;
-      b.setAttribute("aria-label", open ? `${name} towers, slot ${i + 1}` : `${name} towers, locked`);
+      b.setAttribute("aria-label", open ? `${name} towers, slot ${i + 1}` : "Locked");
       b.setAttribute("aria-expanded", i === swapSlot ? "true" : "false");
-      b.title = open ? `${cap(name)} towers: click to swap` : `Beat the ${COLOR_RUNS[i - 1]} run to unlock`;
-      if (!open) b.append(el("span", "", "🔒", "lock"));
+      if (open) b.title = `${cap(name)} towers: click to swap`;
       b.onclick = () => {
         swapSlot = swapSlot === i ? null : i;
         if (swapSlot === null) panel.classList.remove("open"); else { fillPanel(); panel.classList.add("open"); }
@@ -6195,12 +6230,12 @@ function runCheat(raw) {
   }
   if (code in BEAT_CODES) {
     const i = BEAT_CODES[code];
-    cheatBeaten.add(MAPS[i].id); if (i < COLOR_RUNS.length) cheatRuns.add(COLOR_RUNS[i]);
-    return `${MAPS[i].name} beaten (until the page reloads).`;
+    markBeaten(MAPS[i].id);                                  // exactly what a real win does: saved to storage, and the colour slot it opens opens
+    return `${MAPS[i].name} beaten.`;
   }
   if (code === "UNLOCKINGS") {                               // every map beaten, so everything opens through the normal unlock rules
-    MAPS.forEach((m, i) => { cheatBeaten.add(m.id); if (i < COLOR_RUNS.length) cheatRuns.add(COLOR_RUNS[i]); });
-    return "All maps beaten (until the page reloads).";
+    MAPS.forEach((m) => markBeaten(m.id));
+    return "All maps beaten.";
   }
   if (code === "UNLIMITED POWER") { CHEATS.power = true; return "Towers deal 100x damage."; }
   if (code === "GODLIKE") { CHEATS.godlike = true; return "The nexus takes no damage."; }
