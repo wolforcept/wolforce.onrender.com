@@ -6735,6 +6735,7 @@ style.textContent += `
   .cheat-in{box-sizing:border-box;width:min(280px,100%);padding:8px 12px;text-align:center;letter-spacing:.12em;text-transform:uppercase;font:inherit;color:#ffe066;background:#050810;border:1px solid #ff2bd6;border-radius:6px;outline:none;box-shadow:0 0 12px rgba(255,43,214,.35)}
   .cheat-in:focus{box-shadow:0 0 18px rgba(255,43,214,.7)}
   .cheat-editor{display:inline-block;padding:8px 16px;text-decoration:none;text-align:center;letter-spacing:.08em;text-transform:uppercase;font-weight:700;font-size:13px;color:#ffe066;border-color:#ff2bd6}
+  .cheat-links{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
   .cheat-editor:hover{border-color:#ff2bd6;box-shadow:0 0 14px rgba(255,43,214,.6)}
   .cheat-msg{min-height:1.2em;font-size:12.5px;color:#9fb0d8;text-align:center}
   .menu-sets{display:flex;flex-direction:column;align-items:center;margin:2px 0 8px}
@@ -6942,7 +6943,7 @@ function colorButtons() {
 /* ---- Secret code box ---------------------------------------------------------
  * Clicking the game name 10 times in a row, each click within TITLE_GAP ms of the last, opens a text box under it. Nothing a code
  * does is saved to storage (maps "beaten" by a code and the modifiers live in memory, and are gone after a reload), except RESET, which erases it all. */
-const TITLE_GAP = 500, EDITOR_URL = "./editor.html";
+const TITLE_GAP = 500, MAP_EDITOR_URL = "./map-editor.html", TOWER_EDITOR_URL = "./tower-editor.html";
 let cheatOpen = false, cheatMsg = "", titleClicks = 0, lastTitleClick = 0;
 const BEAT_CODES = { BLOOD: 0, FROST: 1, SPARK: 2, GRASS: 3, MAGIC: 4, STREET: 5 };       // beats map 1 .. 6 (STREET: Highway)
 function runCheat(raw) {
@@ -6978,9 +6979,10 @@ function cheatBox() {
     if (ev.key === "Enter") { runCheat(inp.value); inp.value = ""; refreshMenu(); }   // the box itself is left alone, so the phone keyboard stays up
     else if (ev.key === "Escape") { cheatOpen = false; cheatMsg = ""; drawMenu(); }
   };
-  const editor = el("a", "", "Open editor", "nb cheat-editor");      // a link styled as a button
-  editor.href = EDITOR_URL;
-  box.append(inp, editor);
+  const mapEditor = el("a", "", "Map editor", "nb cheat-editor"), towerEditor = el("a", "", "Tower editor", "nb cheat-editor");      // links styled as buttons
+  mapEditor.href = MAP_EDITOR_URL; towerEditor.href = TOWER_EDITOR_URL;
+  const links = el("div", "", "", "cheat-links"); links.append(mapEditor, towerEditor);
+  box.append(inp, links);
   return box;
 }
 let menuParts = null, drawnMobile = null;                    // the pieces of the open menu, and which layout it was drawn for
