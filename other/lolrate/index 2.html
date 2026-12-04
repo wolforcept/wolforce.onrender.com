@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rift Rater</title>
+<style>
+  :root {
+    --bg: #0e1218; --panel: #171d27; --panel2: #1e2633; --line: #2b3546;
+    --text: #e6ebf2; --muted: #8b97ab; --accent: #c8a15a; --accent2: #4fb3d9; --danger: #d9534f;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: .5px; color: var(--accent); }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px; display: grid; gap: 20px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  input, select, button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  input:focus { outline: 2px solid var(--accent2); outline-offset: -1px; }
+  input[type=text] { flex: 1; min-width: 180px; }
+  .acwrap { position: relative; flex: 1; min-width: 180px; display: flex; }
+  .acwrap input { width: 100%; }
+  .aclist { position: absolute; top: 100%; left: 0; right: 0; z-index: 10; margin: 4px 0 0; padding: 4px; list-style: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.45); max-height: 320px; overflow-y: auto; }
+  .aclist li { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 5px; cursor: pointer; }
+  .aclist li.active, .aclist li:hover { background: var(--line); }
+  .aclist li img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; background: var(--panel); }
+  .aclist li .n { flex: 1; }
+  .aclist li .r { color: var(--muted); font-size: 12px; }
+  .aclist li mark { background: none; color: var(--accent); font-weight: 600; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #1a1405; border-color: var(--accent); font-weight: 600; }
+  button.ghost { background: transparent; }
+  .msg { margin-top: 10px; color: var(--muted); font-size: 13px; min-height: 18px; }
+  .msg.err { color: #f0a09c; }
+  .msg code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; }
+  .rater { display: none; grid-template-columns: minmax(300px, 440px) 1fr; gap: 20px; align-items: center; }
+  .rater.show { display: grid; }
+  @media (max-width: 760px) { .rater.show { grid-template-columns: 1fr; } }
+  .player { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .player img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; border: 2px solid var(--accent); background: var(--panel2); }
+  .player .name { font-size: 18px; font-weight: 600; }
+  .player .sub { color: var(--muted); font-size: 13px; }
+  .sliders { display: grid; gap: 8px; }
+  .slider { display: grid; grid-template-columns: 100px 1fr 24px 34px; gap: 10px; align-items: center; }
+  .slider input[type=range] { width: 100%; accent-color: var(--accent); padding: 0; }
+  .slider .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--accent); }
+  .slider .dv { text-align: right; font-variant-numeric: tabular-nums; color: var(--accent2); font-size: 13px; }
+  .legend { display: flex; gap: 14px; justify-content: flex-end; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+  .legend .k1 { color: var(--accent); } .legend .k2 { color: var(--accent2); }
+  .hint { color: var(--muted); font-size: 12px; text-align: center; margin-top: 4px; }
+  svg#radar { width: 100%; height: auto; touch-action: none; cursor: crosshair; user-select: none; }
+  .ring { fill: none; stroke: var(--line); }
+  .axis { stroke: var(--line); }
+  .label { fill: var(--text); font-size: 13px; }
+  .poly { fill: rgba(200,161,90,.28); stroke: var(--accent); stroke-width: 2; }
+  .poly2 { fill: rgba(79,179,217,.14); stroke: var(--accent2); stroke-width: 2; stroke-dasharray: 5 4; pointer-events: none; }
+  .dot { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 9px 8px; text-align: center; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; cursor: pointer; user-select: none; }
+  th:hover { color: var(--text); }
+  th.sorted { color: var(--accent); }
+  td.left, th.left { text-align: left; }
+  td .mini { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; vertical-align: middle; margin-right: 8px; }
+  tr:hover td { background: var(--panel2); }
+  .scroll { overflow-x: auto; }
+  .empty { color: var(--muted); text-align: center; padding: 20px; }
+  .x { color: var(--muted); background: transparent; border: none; padding: 2px 8px; }
+  .x:hover { color: var(--danger); }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚔ Rift Rater</h1>
+  <button id="resetBtn" class="ghost">Reset my ratings</button>
+</header>
+
+<main>
+  <section class="panel">
+    <form id="searchForm" class="row">
+      <div class="acwrap">
+        <input type="text" id="query" placeholder="Search a pro player, e.g. Faker" autocomplete="off" required role="combobox" aria-expanded="false" aria-controls="acList">
+        <ul id="acList" class="aclist" role="listbox" hidden></ul>
+      </div>
+      <button class="primary" type="submit">Rate</button>
+    </form>
+    <div id="searchMsg" class="msg"></div>
+    <div id="dataInfo" class="msg"></div>
+  </section>
+
+  <section class="panel rater" id="rater">
+    <div>
+      <div class="player">
+        <img id="pIcon" alt="">
+        <div>
+          <div class="name" id="pName"></div>
+          <div class="sub" id="pSub"></div>
+        </div>
+      </div>
+      <div class="sliders" id="sliders"></div>
+      <div class="row" style="margin-top:14px">
+        <button class="primary" id="addBtn">Add to table</button>
+        <button class="ghost" id="fromDataBtn" hidden>Start from data</button>
+        <button class="ghost" id="cancelBtn">Cancel</button>
+      </div>
+    </div>
+    <div>
+      <div class="legend"><span class="k1">● your rating</span><span class="k2" id="dataLegend">◌ data score</span></div>
+      <svg id="radar" viewBox="0 0 400 400" aria-label="Rating spider chart"></svg>
+      <div class="hint">Drag on the chart or use the sliders to rate (0–10).</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="scroll">
+      <table id="table"></table>
+    </div>
+  </section>
+</main>
+
+<script>
+// Same categories the fetch script produces; used only if data/latest.js is missing.
+const DEFAULT_CATS = [
+  { key: 'farming',  label: 'Farming',      hint: 'CS per minute' },
+  { key: 'damage',   label: 'Damage',       hint: 'Damage to champions per minute' },
+  { key: 'fighting', label: 'Fight impact', hint: 'Kill participation' },
+  { key: 'vision',   label: 'Vision',       hint: 'Vision score per minute' },
+  { key: 'safety',   label: 'Safety',       hint: 'Deaths per minute (fewer = better)' },
+  { key: 'winning',  label: 'Winning',      hint: 'Win rate' }
+];
+
+const $ = id => document.getElementById(id);
+const key = s => String(s).toLowerCase();
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+
+let DATA = null, ROSTER = [], byId = new Map(), byName = new Map();
+let state = {
+  cats: DEFAULT_CATS,
+  players: store.get('rr_players3', []),   // { id|null, name, custom, ratings }
+  sortKey: 'avg', sortDir: -1,
+  current: null
+};
+const catLabels = () => state.cats.map(c => c.label);
+
+// ---------- Data loading (data/latest.js, written by fetch-data.mjs) ----------
+function loadData() {
+  return new Promise(resolve => {
+    const s = document.createElement('script');
+    s.src = 'data/latest.js?t=' + Date.now();
+    s.onload = () => resolve(window.RIFT_DATA || null);
+    s.onerror = () => resolve(null);
+    document.head.appendChild(s);
+  });
+}
+function applyData(d) {
+  DATA = d;
+  ROSTER = d ? d.players : [];
+  state.cats = d && d.categories && d.categories.length ? d.categories : DEFAULT_CATS;
+  byId = new Map(ROSTER.map(p => [p.id, p]));
+  byName = new Map();
+  ROSTER.forEach(p => { if (!byName.has(key(p.name))) byName.set(key(p.name), p); });   // most-played first
+  const info = $('dataInfo');
+  if (!d) {
+    info.className = 'msg err';
+    info.innerHTML = 'No data found. Run <code>node fetch-data.mjs</code> in this folder, then reload. You can still rate custom players.';
+  } else {
+    info.className = 'msg';
+    info.textContent = `Data: ${d.generatedAt.slice(0, 10)} · ${ROSTER.length} players · last ${d.config.daysBack} days (${d.config.regions.join(', ')}) · min ${d.config.minGames} games · scores are percentiles within each role.`;
+  }
+}
+
+// ---------- Player helpers ----------
+const infoOf = e => (e.id && byId.get(e.id)) || byName.get(key(e.name)) || null;
+const sameEntry = (a, b) => (a.id && b.id) ? a.id === b.id : key(a.name) === key(b.name);
+function dataScores(info) {
+  if (!info || !info.scores) return null;
+  return state.cats.map(c => info.scores[c.key] ?? null);
+}
+function initialsAvatar(name) {
+  const t = name.slice(0, 2).toUpperCase().replace(/[<>&]/g, '');
+  return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#2b3546"/><text x="32" y="41" font-size="26" font-weight="600" text-anchor="middle" fill="#c8a15a" font-family="system-ui,sans-serif">${t}</text></svg>`);
+}
+const imgFor = (name, info) => (info && info.image) || initialsAvatar(name);
+function subOf(info) {
+  if (!info) return 'Custom player (no data)';
+  const wr = info.stats && info.stats.winRate != null ? Math.round(info.stats.winRate * 100) + '% WR' : '';
+  return [info.realName, info.role, info.team, info.games + ' games', wr].filter(Boolean).join(' · ');
+}
+
+// ---------- Search / autocomplete ----------
+const acInput = $('query'), acList = $('acList');
+let acItems = [], acActive = -1;
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function search(q) {
+  q = q.trim().toLowerCase();
+  const list = ROSTER.filter(p => !q || `${p.name} ${p.realName} ${p.role} ${p.team} ${p.country}`.toLowerCase().includes(q));
+  return list.sort((a, b) => (key(b.name).startsWith(q) - key(a.name).startsWith(q)) || b.games - a.games).slice(0, 8);
+}
+function acRender() {
+  const q = acInput.value.trim().toLowerCase();
+  acItems = search(q);
+  if (!acItems.length || (acItems.length === 1 && key(acItems[0].name) === q)) return acClose();
+  acActive = -1; acList.innerHTML = '';
+  acItems.forEach((p, i) => {
+    const li = document.createElement('li'); li.setAttribute('role', 'option');
+    const img = document.createElement('img'); img.alt = ''; img.src = imgFor(p.name, p);
+    const idx = q ? p.name.toLowerCase().indexOf(q) : -1;
+    const n = document.createElement('span'); n.className = 'n';
+    n.innerHTML = idx >= 0
+      ? `${esc(p.name.slice(0, idx))}<mark>${esc(p.name.slice(idx, idx + q.length))}</mark>${esc(p.name.slice(idx + q.length))}`
+      : esc(p.name);
+    const r = document.createElement('span'); r.className = 'r'; r.textContent = [p.role, p.team].filter(Boolean).join(' · ');
+    li.append(img, n, r);
+    li.addEventListener('mousedown', e => { e.preventDefault(); acPick(i); });
+    acList.appendChild(li);
+  });
+  acList.hidden = false; acInput.setAttribute('aria-expanded', 'true');
+}
+function acClose() { acList.hidden = true; acActive = -1; acInput.setAttribute('aria-expanded', 'false'); }
+function acPick(i) { const p = acItems[i]; if (!p) return; acInput.value = p.name; acClose(); startRating(p); }
+function acHighlight() { [...acList.children].forEach((li, i) => { li.classList.toggle('active', i === acActive); if (i === acActive) li.scrollIntoView({ block: 'nearest' }); }); }
+acInput.addEventListener('input', acRender);
+acInput.addEventListener('focus', acRender);
+acInput.addEventListener('blur', acClose);
+acInput.addEventListener('keydown', e => {
+  if (acList.hidden) { if (e.key === 'ArrowDown') acRender(); return; }
+  if (e.key === 'ArrowDown') { e.preventDefault(); acActive = (acActive + 1) % acItems.length; acHighlight(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); acActive = (acActive - 1 + acItems.length) % acItems.length; acHighlight(); }
+  else if (e.key === 'Enter' && acActive >= 0) { e.preventDefault(); acPick(acActive); }
+  else if (e.key === 'Escape') acClose();
+});
+$('searchForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const raw = acInput.value.trim(), msg = $('searchMsg');
+  msg.className = 'msg'; msg.textContent = ''; acClose();
+  if (!raw) return;
+  const exact = byName.get(key(raw));
+  if (exact) return startRating(exact);
+  const matches = search(raw);
+  if (matches.length === 1) return startRating(matches[0]);
+  if (matches.length > 1) { acRender(); msg.textContent = 'Several matches, pick one from the list.'; return; }
+  msg.className = 'msg err'; msg.textContent = `"${raw}" isn't in the data. `;
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'ghost'; b.textContent = 'Add as custom player';
+  b.onclick = () => { msg.textContent = ''; startRating({ id: null, name: raw, custom: true }); };
+  msg.appendChild(b);
+});
+
+// ---------- Rating UI ----------
+const SVGNS = 'http://www.w3.org/2000/svg';
+const C = 200, R = 130;
+const N = () => state.cats.length;
+function ang(i) { return -Math.PI / 2 + (2 * Math.PI * i) / N(); }
+function pt(i, v) { const r = (v / 10) * R; return [C + r * Math.cos(ang(i)), C + r * Math.sin(ang(i))]; }
+function el(tag, attrs, parent) {
+  const n = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n); return n;
+}
+function drawRadar() {
+  const svg = $('radar'); svg.innerHTML = '';
+  for (let lvl = 2; lvl <= 10; lvl += 2) {
+    el('polygon', { points: state.cats.map((_, i) => pt(i, lvl).join(',')).join(' '), class: 'ring' }, svg);
+  }
+  state.cats.forEach((c, i) => {
+    const [x, y] = pt(i, 10);
+    el('line', { x1: C, y1: C, x2: x, y2: y, class: 'axis' }, svg);
+    const [lx, ly] = pt(i, 11.8);
+    const t = el('text', { x: lx, y: ly, class: 'label', 'text-anchor': Math.abs(lx - C) < 8 ? 'middle' : lx > C ? 'start' : 'end', 'dominant-baseline': 'middle' }, svg);
+    t.textContent = c.label;
+    const tt = el('title', {}, t); tt.textContent = c.hint || '';
+  });
+  if (!state.current) return;
+  const d = dataScores(state.current.info);
+  if (d) el('polygon', { points: d.map((v, i) => pt(i, v ?? 0).join(',')).join(' '), class: 'poly2' }, svg);
+  const r = state.current.ratings;
+  el('polygon', { points: r.map((v, i) => pt(i, v).join(',')).join(' '), class: 'poly' }, svg);
+  r.forEach((v, i) => { const [x, y] = pt(i, v); el('circle', { cx: x, cy: y, r: 5, class: 'dot' }, svg); });
+}
+function drawSliders() {
+  const box = $('sliders'); box.innerHTML = '';
+  const d = dataScores(state.current.info);
+  state.cats.forEach((c, i) => {
+    const row = document.createElement('div'); row.className = 'slider';
+    row.innerHTML = `<span></span><input type="range" min="0" max="10" step="1"><span class="val"></span><span class="dv"></span>`;
+    row.children[0].textContent = c.label; row.children[0].title = c.hint || '';
+    const inp = row.children[1], val = row.children[2], dv = row.children[3];
+    inp.value = state.current.ratings[i]; val.textContent = inp.value;
+    dv.textContent = d && d[i] != null ? d[i].toFixed(1) : '';
+    inp.oninput = () => { state.current.ratings[i] = +inp.value; val.textContent = inp.value; drawRadar(); };
+    box.appendChild(row);
+  });
+}
+function syncSliders() {
+  const rows = $('sliders').children;
+  state.current.ratings.forEach((v, i) => { rows[i].children[1].value = v; rows[i].children[2].textContent = v; });
+}
+function startRating(p) {
+  const info = infoOf(p);
+  const existing = state.players.find(x => sameEntry(x, { id: info ? info.id : p.id, name: p.name }));
+  const ratings = existing && existing.ratings.length === N() ? existing.ratings.slice() : state.cats.map(() => 5);
+  state.current = { id: info ? info.id : null, name: info ? info.name : p.name, custom: !info, info, ratings };
+  $('pIcon').src = imgFor(state.current.name, info);
+  $('pName').textContent = state.current.name;
+  $('pSub').textContent = subOf(info);
+  $('fromDataBtn').hidden = !dataScores(info);
+  $('dataLegend').style.visibility = info && info.scores ? 'visible' : 'hidden';
+  $('rater').classList.add('show');
+  drawSliders(); drawRadar();
+}
+$('fromDataBtn').onclick = () => {
+  const d = dataScores(state.current && state.current.info); if (!d) return;
+  state.current.ratings = d.map(v => Math.round(v ?? 5));
+  syncSliders(); drawRadar();
+};
+(function () {
+  const svg = $('radar'); let dragging = false;
+  function set(e) {
+    if (!state.current) return;
+    const rect = svg.getBoundingClientRect(), s = 400 / rect.width;
+    const x = (e.clientX - rect.left) * s - C, y = (e.clientY - rect.top) * s - C;
+    const a = Math.atan2(y, x); let best = 0, bd = 9;
+    state.cats.forEach((_, i) => {
+      const d = Math.abs(((a - ang(i) + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+      if (d < bd) { bd = d; best = i; }
+    });
+    state.current.ratings[best] = Math.max(0, Math.min(10, Math.round(Math.hypot(x, y) / R * 10)));
+    syncSliders(); drawRadar();
+  }
+  svg.addEventListener('pointerdown', e => { dragging = true; svg.setPointerCapture(e.pointerId); set(e); });
+  svg.addEventListener('pointermove', e => { if (dragging) set(e); });
+  svg.addEventListener('pointerup', () => dragging = false);
+})();
+
+$('cancelBtn').onclick = () => { state.current = null; $('rater').classList.remove('show'); };
+$('addBtn').onclick = () => {
+  const c = state.current; if (!c) return;
+  const entry = { id: c.id, name: c.name, custom: c.custom, ratings: c.ratings.slice() };
+  const i = state.players.findIndex(x => sameEntry(x, entry));
+  if (i >= 0) state.players[i] = entry; else state.players.push(entry);
+  store.set('rr_players3', state.players);
+  state.current = null; $('rater').classList.remove('show'); acInput.value = '';
+  renderTable();
+};
+$('resetBtn').onclick = () => {
+  if (!confirm('Delete all your ratings?')) return;
+  state.players = []; state.current = null;
+  store.set('rr_players3', []);
+  $('rater').classList.remove('show'); renderTable();
+};
+
+// ---------- Table ----------
+const avg = p => p.ratings.reduce((a, b) => a + b, 0) / p.ratings.length;
+const dataAvg = p => { const i = infoOf(p); return i && i.overall != null ? i.overall : null; };
+function sortVal(p, k) {
+  if (k === 'name') return p.name.toLowerCase();
+  if (k === 'role') return (infoOf(p) || {}).role || '';
+  if (k === 'avg') return avg(p);
+  if (k === 'data') return dataAvg(p) ?? -1;
+  return p.ratings[+k] ?? 0;
+}
+function renderTable() {
+  const t = $('table');
+  if (!state.players.length) { t.innerHTML = '<tr><td class="empty">No players yet. Search for a pro above and rate them.</td></tr>'; return; }
+  const cols = [['name', 'Player', true], ['role', 'Role'], ...state.cats.map((c, i) => [String(i), c.label]), ['avg', 'Avg'], ['data', 'Data']];
+  const arrow = k => state.sortKey === k ? (state.sortDir > 0 ? ' ▲' : ' ▼') : '';
+  const rows = state.players.map((p, idx) => ({ p, idx })).sort((a, b) => {
+    const x = sortVal(a.p, state.sortKey), y = sortVal(b.p, state.sortKey);
+    return (x < y ? -1 : x > y ? 1 : 0) * state.sortDir;
+  });
+  t.innerHTML = '';
+  const thead = t.createTHead().insertRow();
+  cols.forEach(([k, label, left]) => {
+    const th = document.createElement('th'); th.textContent = label + arrow(k);
+    if (left) th.className = 'left'; if (state.sortKey === k) th.classList.add('sorted');
+    th.onclick = () => { if (state.sortKey === k) state.sortDir *= -1; else { state.sortKey = k; state.sortDir = k === 'name' || k === 'role' ? 1 : -1; } renderTable(); };
+    thead.appendChild(th);
+  });
+  thead.appendChild(document.createElement('th'));
+  const tb = t.createTBody();
+  rows.forEach(({ p, idx }) => {
+    const info = infoOf(p);
+    const tr = tb.insertRow();
+    const td = tr.insertCell(); td.className = 'left';
+    const img = document.createElement('img'); img.className = 'mini'; img.alt = ''; img.src = imgFor(p.name, info);
+    td.append(img, p.name);
+    td.style.cursor = 'pointer'; td.title = 'Click to re-rate';
+    td.onclick = () => startRating(info || { id: null, name: p.name, custom: true });
+    tr.insertCell().textContent = (info && info.role) || '–';
+    for (let i = 0; i < state.cats.length; i++) tr.insertCell().textContent = p.ratings[i] ?? '–';
+    const a = tr.insertCell(); a.textContent = avg(p).toFixed(1); a.style.color = 'var(--accent)'; a.style.fontWeight = '600';
+    const da = dataAvg(p);
+    const dc = tr.insertCell(); dc.textContent = da != null ? da.toFixed(1) : '–'; dc.style.color = 'var(--accent2)'; dc.style.fontWeight = '600';
+    const d = tr.insertCell(); const x = document.createElement('button'); x.className = 'x'; x.textContent = '✕'; x.title = 'Remove';
+    x.onclick = () => { state.players.splice(idx, 1); store.set('rr_players3', state.players); renderTable(); };
+    d.appendChild(x);
+  });
+}
+
+// ---------- Start ----------
+drawRadar(); renderTable();
+loadData().then(d => { applyData(d); drawRadar(); renderTable(); });
+</script>
+</body>
+</html>
