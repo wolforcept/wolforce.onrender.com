@@ -13,24 +13,41 @@ input[type=number]{width:60px}input[type=color]{padding:0;width:32px;height:26px
 .adds{display:flex;flex-wrap:wrap;gap:5px}
 .li{display:flex;align-items:center;gap:3px;padding:3px;border:1px solid transparent;border-radius:7px;margin-bottom:3px}
 .li.on{border-color:var(--ac);background:rgba(0,229,255,.08)}
+.li .grip{cursor:grab;color:var(--mu);padding:3px 5px;user-select:none;touch-action:none}.li .grip:hover{color:var(--ac)}
+.li.kid{margin-left:18px}.li.fld .nm{font-weight:600}.li.dim .nm{opacity:.45}
+#addmenu .sep{height:1px;background:var(--ln);margin:3px 4px}
+.sorting .li{position:relative}.sorting .li:not(.dragging){transition:transform .16s ease}
+.li.dragging{z-index:3;background:#101a3a;border-color:var(--ac);box-shadow:0 8px 22px rgba(0,0,0,.55)}.li.dragging .grip{cursor:grabbing}
 .li .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;padding:3px}
 .li button{padding:1px 6px}
 .row{display:flex;align-items:center;gap:6px;margin:5px 0}.row>span{width:78px;color:var(--mu);flex:none}
 .bar{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0;align-items:center}.bar label{display:flex;align-items:center;gap:5px}
-#cv{display:block;width:480px;height:480px;border:1px solid var(--ln);border-radius:8px;cursor:crosshair;touch-action:none}
+#cv{display:block;width:480px;height:480px;cursor:crosshair;touch-action:none;flex:none}
+.mid{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0}
+.stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:auto}
+.dock{flex:none}
 .sm{display:flex;gap:14px;align-items:flex-end}.sm canvas{background:#0a0f20;border:1px solid var(--ln);border-radius:8px}
 #code{width:100%;height:340px;font:12px/1.45 ui-monospace,Consolas,monospace;resize:vertical;white-space:pre;tab-size:4}
+.tabs{display:flex;gap:6px;margin-bottom:12px}.tabs button{flex:1;padding:6px 8px}.tabs button.on{border-color:var(--ac);background:rgba(0,229,255,.08);color:var(--ac)}
+#props h3{border-top:1px solid var(--ln);padding-top:12px;margin-top:14px}#props h3:first-child{border-top:0;padding-top:0;margin-top:0}
+.left{display:flex;flex-direction:column}.left #list{flex:1;min-height:0;overflow:auto}
+.addwrap{position:relative;flex:none;padding-top:8px}
+#addbtn{width:34px;height:34px;padding:0;font-size:22px;line-height:1;border-radius:8px}
+#addmenu{position:absolute;left:0;bottom:100%;margin-bottom:4px;z-index:5;min-width:150px;display:flex;flex-direction:column;gap:2px;padding:4px;background:var(--pn);border:1px solid var(--ln);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.5)}
+#addmenu[hidden]{display:none}
+#addmenu button{text-align:left;border-color:transparent;background:transparent;padding:6px 10px}#addmenu button:hover{background:rgba(0,229,255,.1);border-color:transparent;color:var(--ac)}
 #err{color:#ff3b6b;min-height:16px;font-size:12px;margin-top:4px}#msg{color:var(--mu);font-size:12px;margin-top:6px}
 </style></head><body>
-<div class="col">
-  <h3>Add shape</h3>
-  <div class="adds" id="adds"></div>
-  <h3>Layers (top = front)</h3>
+<div class="col left">
   <div id="list"></div>
+  <div class="addwrap">
+    <div id="addmenu" hidden></div>
+    <button id="addbtn" title="Add a shape">+</button>
+  </div>
 </div>
-<div class="col">
-  <h3>Preview (40 x 40 units, 1 square = 1 unit)</h3>
-  <canvas id="cv" width="480" height="480"></canvas>
+<div class="mid">
+  <div class="stage"><canvas id="cv" width="480" height="480"></canvas></div>
+  <div class="col dock">
   <div class="bar">
     <label>hue <input id="hue" type="range" min="0" max="360" value="130"><b id="hv">130</b></label>
     <label><input id="white" type="checkbox"> white</label>
@@ -38,23 +55,29 @@ input[type=number]{width:60px}input[type=color]{padding:0;width:32px;height:26px
     <label><input id="flash" type="checkbox"> firing flash</label>
     <label><input id="play" type="checkbox" checked> animate</label>
     <label><input id="core" type="checkbox" checked> HP core</label>
-    <label><input id="snap" type="checkbox" checked> snap 0.5</label>
+    <label title="Dragged shapes snap to multiples of the change value"><input id="snap" type="checkbox" checked> snap</label>
+    <label title="How much a number changes per arrow click, per drag step, and per arrow-key nudge (shift = 4x)">change value <input id="cstep" type="number" min="0" step="0.1" value="0.5" style="width:64px"></label>
   </div>
   <h3>Real sizes</h3>
   <div class="sm"><canvas id="s1" width="80" height="80" style="width:40px;height:40px"></canvas><canvas id="s2" width="112" height="112" style="width:56px;height:56px"></canvas></div>
-  <p style="color:var(--mu);font-size:12px">Drag a shape on the canvas to move it. Arrow keys nudge (shift = bigger), Delete removes. Work is saved in this browser.</p>
+  </div>
 </div>
 <div class="col">
-  <h3>Selected layer</h3>
-  <div id="props"></div>
-  <h3>Code (the draw method for the game)</h3>
-  <textarea id="code" spellcheck="false"></textarea>
-  <div class="adds" style="margin-top:6px">
-    <button id="copy">Copy code</button>
-    <button id="loadc" title="Reads the // LAYERS line in the code box">Load layers from code</button>
-    <button id="rebuild">Rebuild code from layers</button>
+  <div class="tabs"><button id="tab1" class="on">Layer</button><button id="tab2">Code</button></div>
+  <div id="pane1">
+    <div id="props"></div>
   </div>
-  <div id="msg"></div><div id="err"></div>
+  <div id="pane2" hidden>
+    <h3>Code (the draw method for the game)</h3>
+    <textarea id="code" spellcheck="false"></textarea>
+    <div class="adds" style="margin-top:6px">
+      <button id="copy">Copy code</button>
+      <button id="loadc" title="Reads the // LAYERS line in the code box">Load layers from code</button>
+      <button id="rebuild">Rebuild code from layers</button>
+    </div>
+    <div id="msg"></div>
+  </div>
+  <div id="err"></div>
 </div>
 <script>
 const $=s=>document.querySelector(s),el=(t,c,h)=>{const e=document.createElement(t);if(c)e.className=c;if(h!=null)e.textContent=h;return e};
@@ -67,10 +90,17 @@ const drawCore=(g,hue)=>{const c=hue==null?'#ddd':`hsl(${hue},100%,74%)`;g.save(
 
 const TYPES={rect:{w:12,h:6},circle:{r:6},poly:{n:5,r:10},tri:{w:10,h:8}};
 const FIELDS={rect:[['w','width',.5],['h','height',.5]],circle:[['r','radius',.5]],poly:[['n','sides',1],['r','radius',.5]],tri:[['w','length',.5],['h','width',.5]]};
+const LIM={w:[0],h:[0],r:[0],n:[3,64],lw:[0],glow:[0],a:[0,1],fl:[0,100],sl:[0,100]};   // allowed ranges for number fields (used by the spinner arrows and drag-scrubbing)
 let L=[],sel=0,custom=false,nid=1,fn=null,drag=null;
-const T={hue:130,white:false,aim:0,flash:false,play:true,core:true,snap:true,age:0};
-const mk=(type,o)=>({id:nid++,name:type,type,x:0,y:0,rot:0,fm:'hue',fl:62,fc:'#ffffff',sm:'none',sl:85,sc:'#ffffff',lw:2,glow:0,gl:false,a:1,aim:false,vis:true,rep:1,...TYPES[type],...o});
-const fix=o=>{const l={...mk(o.type),...o};if(o.gl===undefined)l.gl=(+o.glow||0)>0;return l};   // layers saved before the flag existed: glowing when they had a glow strength
+const T={hue:130,white:false,aim:0,flash:false,play:true,core:true,snap:true,age:0,step:0.5};
+const stp=(k,b)=>k==='n'||k==='rep'?Math.max(1,Math.round(T.step)):k==='a'?b:T.step;   // the step of a number field: the "change value" box (sides / repeat stay whole numbers, opacity keeps its own small step)
+const mk=(type,o)=>({id:nid++,name:type,type,x:0,y:0,rot:0,fm:'hue',fl:62,fc:'#ffffff',sm:'none',sl:85,sc:'#ffffff',lw:2,glow:0,gl:false,a:1,aim:false,vis:true,rep:1,grp:null,...TYPES[type],...o});
+const mkF=o=>({id:nid++,type:'folder',name:'folder',open:true,vis:true,x:0,y:0,...o});   // a folder: no drawing of its own; its layers are the ones directly below it in the list with grp = its id
+const fix=o=>{if(o.type==='folder')return mkF({...o,open:o.open!==false,vis:o.vis!==false});const l={...mk(o.type),...o};if(o.gl===undefined)l.gl=(+o.glow||0)>0;return l};   // layers saved before the flag existed: glowing when they had a glow strength
+const par=l=>l.grp?L.find(x=>x.id===l.grp&&x.type==='folder')||null:null;                    // the folder a layer is in
+const shown=l=>l.type!=='folder'&&l.vis&&(par(l)?par(l).vis:true);                            // drawn: visible itself and not inside a hidden folder
+const members=i=>{let m=0;while(i-1-m>=0&&L[i-1-m].grp===L[i].id)m++;return m};              // how many layers sit in the folder at index i
+const save=()=>{try{localStorage.setItem('towerEditor',JSON.stringify(L))}catch(e){}};
 const reps=l=>Math.max(1,Math.round(l.rep||1));   // how many copies are spread around the tower centre
 
 // ---- code generation: layers -> the game's draw(tower, g) ----
@@ -83,10 +113,10 @@ const pathCode=l=>l.type==='rect'?`g.beginPath(); g.rect(${q(-l.w/2)}, ${q(-l.h/
 function gen(){
   let s=`draw(tower, g) {\n    const aim = tower.aim ?? 0;\n    const poly = (n, r) => { g.beginPath(); for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (i * Math.PI * 2) / n; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.closePath(); };\n`;
   for(const l of L){
-    if(!l.vis)continue;
+    if(!shown(l))continue;
     const fill=l.fm!=='none',st=l.sm!=='none',gc=st?ce(l.sm,l.sl,l.sc):fill?ce(l.fm,l.fl,l.fc):'hsl(tower.hue)';
-    const n=reps(l),rp=n>1,ind=rp?'    ':'',rr=l.rot?`g.rotate((${q(l.rot)} * Math.PI) / 180);`:'';
-    s+=`    // ${l.name}${rp?` (x${n})`:''}\n${rp?`    for (let i = 0; i < ${n}; i++) {\n`:''}${ind}    g.save();${rp?` g.rotate((i * Math.PI * 2) / ${n});`:''}${l.aim?' g.rotate(aim);':''} g.translate(${q(l.x)}, ${q(l.y)});${rr?' '+rr:''}${l.a<1?` g.globalAlpha = ${q(l.a)};`:''}\n${ind}    ${l.gl&&l.glow>0?`glow(g, ${gc}, ${l.glow});`:'g.shadowBlur = 0;'} ${pathCode(l)}\n`;
+    const fp=par(l),fo=fp&&(fp.x||fp.y)?` g.translate(${q(fp.x)}, ${q(fp.y)});`:'',n=reps(l),rp=n>1,ind=rp?'    ':'',rr=l.rot?`g.rotate((${q(l.rot)} * Math.PI) / 180);`:'';
+    s+=`    // ${(par(l)?par(l).name+' / ':'')+l.name}${rp?` (x${n})`:''}\n${rp?`    for (let i = 0; i < ${n}; i++) {\n`:''}${ind}    g.save();${fo}${rp?` g.rotate((i * Math.PI * 2) / ${n});`:''}${l.aim?' g.rotate(aim);':''} g.translate(${q(l.x)}, ${q(l.y)});${rr?' '+rr:''}${l.a<1?` g.globalAlpha = ${q(l.a)};`:''}\n${ind}    ${l.gl&&l.glow>0?`glow(g, ${gc}, ${l.glow});`:'g.shadowBlur = 0;'} ${pathCode(l)}\n`;
     if(fill)s+=`${ind}    g.fillStyle = ${ce(l.fm,l.fl,l.fc)}; g.fill();\n`;
     if(st)s+=`${ind}    g.strokeStyle = ${ce(l.sm,l.sl,l.sc)}; g.lineWidth = ${q(l.lw)}; g.stroke();\n`;
     s+=`${ind}    g.restore();\n${rp?'    }\n':''}`;
@@ -98,26 +128,79 @@ function compile(){
   catch(e){$('#err').textContent=e.message}
 }
 const msg=t=>$('#msg').textContent=t;
-function sync(){if(!custom)$('#code').value=gen();compile();renderList();try{localStorage.setItem('towerEditor',JSON.stringify(L))}catch(e){}}
+function sync(){if(!custom)$('#code').value=gen();compile();renderList();save()}
 const edit=()=>{custom=false;sync()};
 const all=()=>{edit();renderProps()};
 
 // ---- layer list ----
 const add=(type,o)=>{L.push(mk(type,o));sel=L.length-1;all()};
-const dup=i=>{L.splice(i+1,0,{...L[i],id:nid++,name:L[i].name+' copy',x:L[i].x+1,y:L[i].y+1});sel=i+1;all()};
-const del=i=>{L.splice(i,1);sel=Math.max(0,Math.min(sel,L.length-1));all()};
-const mv=(i,d)=>{const j=i+d;if(j<0||j>=L.length)return;[L[i],L[j]]=[L[j],L[i]];sel=j;all()};
-for(const [t,ty,o] of [['Rectangle','rect'],['Circle','circle'],['Spike','tri'],['Pentagon','poly',{n:5,name:'pentagon'}],['Hexagon','poly',{n:6,name:'hexagon'}],['Polygon','poly',{n:7,name:'polygon'}]]){
-  const b=el('button','',t);b.onclick=()=>add(ty,o);$('#adds').append(b);
+const dupF=i=>{const f=L[i],m=members(i),nf=mkF({name:f.name+' copy',open:f.open,vis:f.vis,x:f.x,y:f.y}),kids=L.slice(i-m,i).map(k=>({...k,id:nid++,grp:nf.id}));L.splice(i+1,0,...kids,nf);sel=i+1+kids.length;all()};
+const dup=i=>{if(L[i].type==='folder')return dupF(i);L.splice(i+1,0,{...L[i],id:nid++,name:L[i].name+' copy',x:L[i].x+1,y:L[i].y+1});sel=i+1;all()};
+const del=i=>{const f=L[i];if(f.type==='folder')for(const k of L)if(k.grp===f.id)k.grp=null;   // deleting a folder keeps its layers
+  L.splice(i,1);sel=Math.max(0,Math.min(sel,L.length-1));all()};
+for(const [t,ty,o] of [['Rectangle','rect'],['Circle','circle'],['Spike','tri'],['Pentagon','poly',{n:5,name:'pentagon'}],['Hexagon','poly',{n:6,name:'polygon'}],['Polygon','poly',{n:7,name:'polygon'}]]){
+  const b=el('button','',t);b.onclick=()=>{add(ty,o);$('#addmenu').hidden=true};$('#addmenu').append(b);
+}
+// drag a row by its handle: it follows the pointer, the other rows slide out of the way (showing the new order live) and it settles into its slot on release.
+// Drag sideways while it sits under a folder's last layer to put it inside / take it out. A folder is dragged together with its layers.
+let busy=false;
+function startDrag(e,i,row){
+  if(e.button||busy)return;e.preventDefault();
+  const g=e.currentTarget,box=$('#list'),item=L[i],isF=item.type==='folder',x0=e.clientX,y0=e.clientY;
+  if(isF)for(const r of box.children)if(L[+r.dataset.i].grp===item.id)r.style.display='none';   // its layers fold away while it moves
+  const rows=[...box.children].filter(r=>r.style.display!=='none'),n=rows.length,di=rows.indexOf(row),others=rows.filter(r=>r!==row);
+  const pitch=n>1?rows[1].offsetTop-rows[0].offsetTop:row.offsetHeight+3,inf=r=>L[+r.dataset.i],g0=par(item)?item.grp:null;
+  // which folder would the item be in if dropped in slot t, with the pointer dx px right of where it started? (null = not allowed there)
+  const slot=(t,dx)=>{
+    const A=others[t-1],B=others[t];
+    if(isF)return !B||!par(inf(B))?{grp:null}:null;                       // folders don't go inside folders
+    if(B&&par(inf(B)))return{grp:par(inf(B)).id};                          // between two layers of a folder
+    const a=A&&inf(A),ctx=a?(par(a)||(a.type==='folder'&&a.open?a:null)):null;   // right below a folder's last layer (or its empty header): sideways decides
+    if(!ctx)return{grp:null};
+    return{grp:(dx>14?true:dx<-14?false:g0===ctx.id)?ctx.id:null};
+  };
+  let t=di,cur=g0,dy=0;
+  g.setPointerCapture(e.pointerId);box.classList.add('sorting');row.classList.add('dragging');document.body.style.cursor='grabbing';
+  row.style.transition='margin-left .12s ease';row.style.marginLeft=(g0?18:0)+'px';
+  const place=()=>rows.forEach((r,k)=>{if(k!==di)r.style.transform=t>di&&k>di&&k<=t?`translateY(${-pitch}px)`:t<di&&k>=t&&k<di?`translateY(${pitch}px)`:''});
+  g.onpointermove=ev=>{
+    dy=Math.max(-di*pitch,Math.min((n-1-di)*pitch,ev.clientY-y0));
+    row.style.transform=`translateY(${dy}px) scale(1.02)`;
+    const dx=ev.clientX-x0,want=Math.max(0,Math.min(n-1,Math.round(di+dy/pitch)));
+    let c=want,s=slot(c,dx);
+    for(let d=1;!s&&d<n;d++)for(const c2 of [want+d,want-d])if(!s&&c2>=0&&c2<n){const s2=slot(c2,dx);if(s2){s=s2;c=c2}}
+    if(c!==t){t=c;place()}
+    if(s.grp!==cur){cur=s.grp;row.style.marginLeft=(cur?18:0)+'px'}
+  };
+  g.onpointerup=g.onpointercancel=ev=>{
+    g.onpointermove=g.onpointerup=g.onpointercancel=null;
+    if(ev.type!=='pointerup'){t=di;cur=g0;row.style.marginLeft=(g0?18:0)+'px'}      // cancelled: back to where it started
+    place();busy=true;
+    row.style.transition='transform .16s ease, box-shadow .16s ease, margin-left .12s ease';row.style.transform=`translateY(${(t-di)*pitch}px)`;row.style.boxShadow='none';
+    setTimeout(()=>{
+      busy=false;box.classList.remove('sorting');document.body.style.cursor='';
+      if(t===di&&cur===g0)return renderList();
+      const Bi=others[t]?inf(others[t]):null,m=isF?members(i):0,blk=L.splice(i-m,m+1);
+      if(!isF)blk[0].grp=cur;
+      L.splice(Bi?L.indexOf(Bi)+1:0,0,...blk);                    // lands directly above the row that ends up below it
+      sel=L.indexOf(item);all();
+    },170);
+  };
 }
 function renderList(){
-  const box=$('#list');box.innerHTML='';
+  const box=$('#list'),st=box.scrollTop;box.innerHTML='';
   for(let i=L.length-1;i>=0;i--){
-    const l=L[i],r=el('div','li'+(i===sel?' on':'')),b=(t,f,ti)=>{const x=el('button','',t);x.title=ti;x.onclick=f;return x};
+    const l=L[i],f=par(l),fo=l.type==='folder';
+    if(f&&!f.open)continue;                                                 // inside a collapsed folder
+    const r=el('div','li'+(i===sel?' on':'')+(fo?' fld':'')+(f?' kid':'')+(f&&!f.vis?' dim':'')),b=(t,fn,ti)=>{const x=el('button','',t);x.title=ti;x.onclick=fn;return x};
     const nm=el('span','nm',l.name);nm.onclick=()=>{sel=i;renderList();renderProps()};
-    r.append(b(l.vis?'\u25CF':'\u25CB',()=>{l.vis=!l.vis;edit()},'show / hide'),nm,b('\u25B2',()=>mv(i,1),'bring forward'),b('\u25BC',()=>mv(i,-1),'send back'),b('\u29C9',()=>dup(i),'duplicate'),b('\u2715',()=>del(i),'delete'));
+    const grip=el('span','grip','\u2261');grip.title='Drag to reorder';grip.onpointerdown=e=>startDrag(e,i,r);r.dataset.i=i;
+    const eye=b(l.vis?'\u25CF':'\u25CB',()=>{l.vis=!l.vis;edit()},'show / hide');
+    if(fo)r.append(grip,b(l.open?'\u25BE':'\u25B8',()=>{l.open=!l.open;renderList();save()},l.open?'collapse':'expand'),eye,nm,b('\u29C9',()=>dupF(i),'duplicate folder'),b('\u2715',()=>del(i),'delete folder (its layers are kept)'));
+    else r.append(grip,eye,nm,b('\u29C9',()=>dup(i),'duplicate'),b('\u2715',()=>del(i),'delete'));
     box.append(r);
   }
+  box.scrollTop=st;
 }
 
 // ---- changing a layer's shape: every param is kept; only size fields the new shape lacks get filled in ----
@@ -131,32 +214,90 @@ function setType(l,t){
   if(l.name===l.type)l.name=t;                                                          // a name still equal to the old shape follows it
   Object.assign(l,d,{type:t});
 }
+// ---- drag a property's name left/right to change its number (shift = faster, ctrl/alt = finer) ----
+function scrub(h,i){
+  h.style.cssText+=';cursor:ew-resize;touch-action:none;user-select:none';h.title='Drag left / right to change (shift = faster, ctrl or alt = finer)';
+  let d=null,moved=false;
+  h.onpointerdown=e=>{if(e.button)return;d={x:e.clientX,v:+i.value||0};moved=false;h.setPointerCapture(e.pointerId)};
+  h.onpointermove=e=>{
+    if(!d)return;
+    const dx=e.clientX-d.x;d.x=e.clientX;if(dx)moved=true;
+    const st=+i.step||1,m=e.shiftKey?10:(e.ctrlKey||e.altKey)?.1:1,mn=i.min!==''?+i.min:-Infinity,mx=i.max!==''?+i.max:Infinity;
+    d.v=Math.max(mn,Math.min(mx,d.v+dx/6*st*m));                       // 6 px per step
+    const u=m<1&&!i.dataset.int?st*m:st,v=+(Math.round(d.v/u)*u).toFixed(3);
+    if(v!==+i.value){i.value=v;i.dispatchEvent(new Event('input'))}
+  };
+  h.onpointerup=h.onpointercancel=()=>{d=null};
+  h.onclick=e=>{if(moved){e.preventDefault();moved=false}};            // a drag shouldn't also focus the field
+}
 // ---- properties ----
 function renderProps(){
   const p=$('#props');p.innerHTML='';const l=L[sel];
   if(!l){p.textContent='No layer selected.';return}
-  const row=(lab,...n)=>{const r=el('label','row');r.append(el('span','',lab),...n);p.append(r)};
-  const num=(k,step)=>{const i=el('input');i.type='number';i.step=step;i.value=l[k];i.oninput=()=>{l[k]=+i.value;edit()};return i};
+  const row=(lab,...n)=>{const r=el('label','row'),sp=el('span','',lab);r.append(sp,...n);p.append(r);const ni=n.find(e=>e.type==='number');if(ni)scrub(sp,ni)};
+  const num=(k,step)=>{const i=el('input');i.type='number';i.step=stp(k,step);if(k==='n')i.dataset.int=1;i.value=l[k];if(LIM[k]){i.min=LIM[k][0];if(LIM[k][1]!=null)i.max=LIM[k][1]}i.oninput=()=>{l[k]=+i.value;edit()};return i};
   const col=k=>{const i=el('input');i.type='color';i.value=l[k];i.oninput=()=>{l[k]=i.value;edit()};return i};
   const mode=k=>{const s=el('select');for(const [v,t] of [['none','none'],['hue','tower colour'],['fixed','custom']])s.add(new Option(t,v));s.value=l[k];s.onchange=()=>{l[k]=s.value;edit()};return s};
+  if(l.type==='folder'){
+    p.append(el('h3','','Folder'));
+    const nm=el('input');nm.value=l.name;nm.oninput=()=>{l.name=nm.value.replace(/[\r\n]/g,' ');edit()};row('name',nm);
+    p.append(el('h3','','Position'));row('x',num('x',.5));row('y',num('y',.5));
+    const c=members(sel),t=el('div','',`${c} layer${c===1?'':'s'}. The x / y move all of them together. On the canvas, drag any of its shapes while the folder is selected (or hold Shift and drag a shape) to move the whole folder. The eye hides or shows all of them.`);
+    t.style.cssText='color:#7f8fb5;font-size:11.5px;margin-top:8px';p.append(t);
+    // settings below are written to every layer in the folder; a dash / "mixed" means the layers currently differ
+    const kids=L.slice(sel-members(sel),sel),MIX=Symbol('mixed');
+    const val=k=>{const v=kids.length?kids[0][k]:undefined;return kids.every(c=>c[k]===v)?v:MIX};
+    const put=(k,v)=>{for(const c of kids)c[k]=v;edit()};
+    const fnum=(k,step)=>{
+      const i=el('input'),v=val(k);i.type='number';i.step=stp(k,step);
+      if(k==='rep'){i.min=1;i.max=64;i.dataset.int=1}else if(LIM[k]){i.min=LIM[k][0];if(LIM[k][1]!=null)i.max=LIM[k][1]}
+      i.value=v===MIX||v===undefined?'':v;if(v===MIX)i.placeholder='\u2014';
+      i.oninput=()=>{if(i.value==='')return;put(k,k==='rep'?Math.max(1,Math.min(64,Math.round(+i.value)||1)):+i.value)};
+      return i};
+    const fmode=k=>{
+      const s=el('select'),v=val(k);
+      if(v===MIX){const o=new Option('\u2014 mixed \u2014','');o.disabled=true;s.add(o)}
+      for(const [x,t] of [['none','none'],['hue','tower colour'],['fixed','custom']])s.add(new Option(t,x));
+      s.value=v===MIX?'':v;s.onchange=()=>{put(k,s.value);renderProps()};return s};
+    const fcol=k=>{const i=el('input'),v=val(k);i.type='color';i.value=v===MIX?kids[0][k]:v||'#ffffff';if(v===MIX)i.title='the layers differ: the first one\u2019s colour is shown';i.oninput=()=>put(k,i.value);return i};
+    const fchk=(k,extra)=>{const c=el('input'),v=val(k);c.type='checkbox';c.checked=v===true;c.indeterminate=v===MIX;c.onchange=()=>{put(k,c.checked);if(extra)extra(c.checked);renderProps()};return c};
+    p.append(el('h3','','Transform \u2013 all layers'));
+    row('rotation \u00B0',fnum('rot',5));row('repeat \u00D7',fnum('rep',1));row('orbits with aim',fchk('aim'));
+    p.append(el('h3','','Colour \u2013 all layers'));
+    row('fill',fmode('fm'),fnum('fl',1),fcol('fc'));
+    row('outline',fmode('sm'),fnum('sl',1),fcol('sc'));
+    row('line width',fnum('lw',.5));
+    p.append(el('h3','','Effects \u2013 all layers'));
+    row('glowing',fchk('gl',on=>{if(on)for(const c of kids)if(!(c.glow>0))c.glow=14}),fnum('glow',1));
+    row('opacity',fnum('a',.05));
+    {const d=el('div','','Changing a setting here sets it on every layer in this folder. A dash or \u201Cmixed\u201D means the layers currently differ.');d.style.cssText='color:#7f8fb5;font-size:11.5px;margin-top:8px';p.append(d)}
+    return;
+  }
+  const sec=t=>p.append(el('h3','',t));
+  sec('Shape');
   const name=el('input');name.value=l.name;name.oninput=()=>{l.name=name.value.replace(/[\r\n]/g,' ');edit()};row('name',name);
   const shp=el('select');for(const [v,t] of SHAPES)shp.add(new Option(t,v));shp.value=l.type;shp.onchange=()=>{setType(l,shp.value);all()};row('shape',shp);
-  const hdr=[['x','x',.5],['y','y',.5],['rot','rotation \u00B0',5],...FIELDS[l.type]];
+  for(const [k,lab,st] of FIELDS[l.type])row(lab,num(k,st));
+  sec('Transform');
+  const hdr=[['x','x',.5],['y','y',.5],['rot','rotation \u00B0',5]];
   for(const [k,lab,st] of hdr)row(lab,num(k,st));
-  const rpi=el('input');rpi.type='number';rpi.min=1;rpi.max=64;rpi.step=1;rpi.value=reps(l);rpi.oninput=()=>{l.rep=Math.max(1,Math.min(64,Math.round(+rpi.value)||1));edit()};row('repeat \u00D7',rpi);
+  const rpi=el('input');rpi.type='number';rpi.min=1;rpi.max=64;rpi.step=stp('rep',1);rpi.dataset.int=1;rpi.value=reps(l);rpi.oninput=()=>{l.rep=Math.max(1,Math.min(64,Math.round(+rpi.value)||1));edit()};row('repeat \u00D7',rpi);
+  const ck=el('input');ck.type='checkbox';ck.checked=l.aim;ck.onchange=()=>{l.aim=ck.checked;edit()};row('orbits with aim',ck);
+  sec('Colour');
   row('fill',mode('fm'),num('fl',1),col('fc'));
   row('outline',mode('sm'),num('sl',1),col('sc'));
   row('line width',num('lw',.5));
+  p.append(el('div','',''));p.lastChild.style.cssText='color:#7f8fb5;font-size:11.5px';p.lastChild.textContent='Colour fields: the number is lightness (0-100) used with the tower colour; the swatch is used for "custom".';
+  sec('Effects');
   const glk=el('input');glk.type='checkbox';glk.checked=!!l.gl;glk.onchange=()=>{l.gl=glk.checked;if(l.gl&&!(l.glow>0))l.glow=14;all()};row('glowing',glk,num('glow',1));
   row('opacity',num('a',.05));
-  const ck=el('input');ck.type='checkbox';ck.checked=l.aim;ck.onchange=()=>{l.aim=ck.checked;edit()};row('orbits with aim',ck);
-  p.append(el('div','',''));p.lastChild.style.cssText='color:#7f8fb5;font-size:11.5px';p.lastChild.textContent='Colour fields: the number is lightness (0-100) used with the tower colour; the swatch is used for "custom".';
 }
 
 // ---- canvas ----
 const cv=$('#cv'),cg=cv.getContext('2d'),S=12,C=240;
 const tower=()=>({hue:T.white?null:T.hue,aim:T.aim*Math.PI/180,age:T.age,flash:T.flash?0.2:0,cd:0,range:0});
 function lpath(g,l,tw,k=0){
+  const f=par(l);if(f)g.translate(f.x,f.y);
   if(k)g.rotate(k*Math.PI*2/reps(l));if(l.aim)g.rotate(tw.aim);g.translate(l.x,l.y);g.rotate(l.rot*Math.PI/180);g.beginPath();
   if(l.type==='rect')g.rect(-l.w/2,-l.h/2,l.w,l.h);
   else if(l.type==='circle')g.arc(0,0,l.r,0,Math.PI*2);
@@ -168,38 +309,54 @@ function run(g,tw){try{fn&&fn(tw,g);if(T.core)drawCore(g,tw.hue)}catch(e){$('#er
 function frame(t){
   if(T.play)T.age=t/1000;
   const tw=tower();
-  cg.setTransform(1,0,0,1,0,0);cg.clearRect(0,0,480,480);cg.fillStyle='#070a16';cg.fillRect(0,0,480,480);
+  cg.setTransform(1,0,0,1,0,0);cg.clearRect(0,0,480,480);
   for(let i=-20;i<=20;i++){cg.strokeStyle=i===0?'rgba(0,229,255,.35)':i%5===0?'rgba(255,255,255,.12)':'rgba(255,255,255,.04)';cg.beginPath();cg.moveTo(C+i*S,0);cg.lineTo(C+i*S,480);cg.moveTo(0,C+i*S);cg.lineTo(480,C+i*S);cg.stroke()}
   cg.setTransform(S,0,0,S,C,C);cg.dpr=S*.25;cg.shadowBlur=0;
   cg.save();run(cg,tw);cg.restore();
   const l=L[sel];
-  if(l&&!custom)for(let k=0;k<reps(l);k++){cg.save();lpath(cg,l,tw,k);cg.globalAlpha=k?.45:1;cg.shadowBlur=0;cg.strokeStyle='#00e5ff';cg.lineWidth=.14;cg.setLineDash([.5,.4]);cg.stroke();cg.restore()}
+  if(l&&!custom){
+    const fo=l.type==='folder';
+    for(const m of fo?L.slice(sel-members(sel),sel).filter(shown):[l])for(let k=0;k<reps(m);k++){cg.save();lpath(cg,m,tw,k);cg.globalAlpha=k?.45:1;cg.shadowBlur=0;cg.strokeStyle='#00e5ff';cg.lineWidth=.14;cg.setLineDash([.5,.4]);cg.stroke();cg.restore()}
+    if(fo){cg.save();cg.shadowBlur=0;cg.strokeStyle='#00e5ff';cg.lineWidth=.14;cg.beginPath();cg.moveTo(l.x-1.2,l.y);cg.lineTo(l.x+1.2,l.y);cg.moveTo(l.x,l.y-1.2);cg.lineTo(l.x,l.y+1.2);cg.stroke();cg.restore()}   // the folder's origin
+  }
   for(const [id,size] of [['s1',40],['s2',56]]){
     const g=$('#'+id).getContext('2d'),k=size*2/40;
     g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,size*2,size*2);g.setTransform(k,0,0,k,size,size);g.dpr=.5;g.save();run(g,tw);g.restore();
   }
   requestAnimationFrame(frame);
 }
-const loc=(px,py,l,k=0)=>{let u=(px-C)/S,v=(py-C)/S;const a=-((l.aim?T.aim*Math.PI/180:0)+k*Math.PI*2/reps(l));if(a){const c=Math.cos(a),s=Math.sin(a);[u,v]=[u*c-v*s,u*s+v*c]}return[u,v]};
-const snap=v=>T.snap?Math.round(v*2)/2:+v.toFixed(2);
+const loc=(px,py,l,k=0)=>{let u=(px-C)/S,v=(py-C)/S;const f=par(l);if(f){u-=f.x;v-=f.y}const a=-((l.aim?T.aim*Math.PI/180:0)+k*Math.PI*2/reps(l));if(a){const c=Math.cos(a),s=Math.sin(a);[u,v]=[u*c-v*s,u*s+v*c]}return[u,v]};
+const snap=v=>T.snap?+(Math.round(v/T.step)*T.step).toFixed(4):+v.toFixed(2);
 const pt=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*480/r.width,(e.clientY-r.top)*480/r.height]};
 cv.onpointerdown=e=>{
   if(custom)return;const [px,py]=pt(e),tw=tower();
   for(let i=L.length-1;i>=0;i--){
-    const l=L[i];if(!l.vis)continue;
+    const l=L[i];if(!shown(l))continue;
     let hk=-1;
     for(let k=0;k<reps(l)&&hk<0;k++){cg.save();cg.setTransform(S,0,0,S,C,C);lpath(cg,l,tw,k);cg.lineWidth=.8;if(cg.isPointInPath(px,py)||cg.isPointInStroke(px,py))hk=k;cg.restore()}
-    if(hk>=0){sel=i;{const [u,v]=loc(px,py,l,hk);drag={dx:l.x-u,dy:l.y-v,k:hk}};cv.setPointerCapture(e.pointerId);renderList();renderProps();break}
+    if(hk>=0){const f=par(l),fi=f?L.indexOf(f):-1;if(f&&(e.shiftKey||sel===fi)){sel=fi;drag={f,ox:f.x,oy:f.y,px,py}}else{sel=i;const [u,v]=loc(px,py,l,hk);drag={dx:l.x-u,dy:l.y-v,k:hk}};cv.setPointerCapture(e.pointerId);renderList();renderProps();break}
   }
 };
-cv.onpointermove=e=>{if(!drag)return;const [px,py]=pt(e),l=L[sel];const [u,v]=loc(px,py,l,drag.k);l.x=snap(u+drag.dx);l.y=snap(v+drag.dy);edit();renderProps()};
+cv.onpointermove=e=>{if(!drag)return;const [px,py]=pt(e);if(drag.f){drag.f.x=snap(drag.ox+(px-drag.px)/S);drag.f.y=snap(drag.oy+(py-drag.py)/S);edit();renderProps();return}const l=L[sel];const [u,v]=loc(px,py,l,drag.k);l.x=snap(u+drag.dx);l.y=snap(v+drag.dy);edit();renderProps()};
 cv.onpointerup=()=>drag=null;
 document.onkeydown=e=>{
   if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||!L[sel])return;
-  const l=L[sel],d=e.shiftKey?2:.5,m={ArrowLeft:['x',-d],ArrowRight:['x',d],ArrowUp:['y',-d],ArrowDown:['y',d]}[e.key];
-  if(m){l[m[0]]+=m[1];edit();renderProps();e.preventDefault()}else if(e.key==='Delete')del(sel);
+  const l=L[sel],d=e.shiftKey?T.step*4:T.step,m={ArrowLeft:['x',-d],ArrowRight:['x',d],ArrowUp:['y',-d],ArrowDown:['y',d]}[e.key];
+  if(m){l[m[0]]=+(l[m[0]]+m[1]).toFixed(4);edit();renderProps();e.preventDefault()}else if(e.key==='Delete')del(sel);
 };
 for(const id of ['hue','white','aim','flash','play','core','snap'])$('#'+id).oninput=e=>{const x=e.target;T[id]=x.type==='checkbox'?x.checked:+x.value;$('#hv').textContent=T.hue;$('#av').textContent=T.aim};
+
+// ---- add-shape menu ----
+{const fb=el('button','','Folder');fb.onclick=()=>{L.push(mkF());sel=L.length-1;all();$('#addmenu').hidden=true};$('#addmenu').append(el('div','sep'),fb)}
+$('#addbtn').onclick=()=>{const m=$('#addmenu');m.hidden=!m.hidden};
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('.addwrap'))$('#addmenu').hidden=true});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#addmenu').hidden=true});
+
+// ---- tabs ----
+const showTab=n=>{for(const i of [1,2]){$('#pane'+i).hidden=i!==n;$('#tab'+i).classList.toggle('on',i===n)}};
+$('#tab1').onclick=()=>showTab(1);$('#tab2').onclick=()=>showTab(2);
+
+$('#cstep').oninput=e=>{const v=+e.target.value;if(v>0){T.step=v;renderProps()}};
 
 // ---- code box ----
 $('#code').oninput=()=>{custom=true;compile();renderList();msg('Custom code: the preview runs your code. Layer edits will replace it; "Load layers from code" reads the // LAYERS line.')};
