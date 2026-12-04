@@ -826,6 +826,87 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
       };
   }
 
+  // Orange tier 2 robot: chases enemies inside its tower's range (never leaves it), hurting everything around itself, then blows up when its fuse runs out.
+  // It reads the tower's stats every frame, so boosters apply to robots that are already out. It vanishes (no blast) if its tower dies or is removed.
+  function makeBot(tower, bots) {
+      return {
+          x: tower.x, y: tower.y, tower, bots, hue: tower.hue, fuse: 0, vx: 0, vy: 0, face: -Math.PI / 2, retarget: 0, goal: null, ph: Math.random() * 6.28, r: 0, age: 0, busy: false, dead: false,
+          step({ dt, self, world }) {
+              const tw = self.tower, s = tw.def.baseStats, cell = world.cell;
+              self.age += dt; self.hue = tw.hue;
+              if (tw.state !== "alive" || !world.towers.includes(tw)) { self.dead = true; world.burst(self.x, self.y, self.hue, 6, 100); return; }
+              const near = world.enemiesInRange(tw.x, tw.y, tw.range);                   // the robot only cares about enemies inside the tower's range
+              self.r = s.radius * cell;
+              self.retarget -= dt;
+              if (!near.length) self.goal = null;                                         // nothing in range: head home
+              else if (!self.goal || self.retarget <= 0) {                               // pick a new spot to hover at, a few times a second at most
+                  self.retarget = 0.6 + Math.random() * 0.8;
+                  const r = self.r, r2 = r * r * 0.81, n = near.length, tries = Math.min(5, n);   // light: a handful of random candidates, one cheap count each
+                  let best = null, bs = -Infinity;
+                  for (let i = 0; i < tries; i++) {
+                      const c = n <= 5 ? near[i] : near[(Math.random() * n) | 0];
+                      let score = Math.random() * 0.7;                                    // a little noise so two robots never agree
+                      for (const e of near) { const ex = e.x - c.x, ey = e.y - c.y; if (ex * ex + ey * ey <= r2) score++; }   // enemies a robot over there would cover
+                      for (const o of self.bots) if (o !== self && !o.dead && o.goal && Math.hypot(o.goal.x - c.x, o.goal.y - c.y) < r * 0.8) score -= 1.5;   // don't pile onto another robot
+                      if (score > bs) { bs = score; best = c; }
+                  }
+                  const a = Math.random() * Math.PI * 2, m = Math.random() * r * 0.45;   // not exactly on top: drift off to the side, the target stays inside the circle
+                  let gx = best.x + Math.cos(a) * m, gy = best.y + Math.sin(a) * m;
+                  const fx = gx - tw.x, fy = gy - tw.y, fr = Math.hypot(fx, fy), lim = Math.max(0, tw.range - 4);
+                  if (fr > lim) { gx = tw.x + (fx / fr) * lim; gy = tw.y + (fy / fr) * lim; }
+                  self.goal = { x: gx, y: gy };
+              }
+              self.busy = !!self.goal;                                                   // hunting (deals its chase damage) or heading home
+              const goalX = self.goal ? self.goal.x : tw.x, goalY = self.goal ? self.goal.y : tw.y;
+              const dx = goalX - self.x, dy = goalY - self.y, d = Math.hypot(dx, dy);
+              const sp = s.speed * cell, want = Math.min(sp, d * 4);                      // eases in when it arrives
+              const wob = self.busy ? sp * 0.3 : 0, wx = Math.cos(self.age * 2.3 + self.ph) * wob, wy = Math.sin(self.age * 1.9 + self.ph * 1.7) * wob;   // gentle floating
+              const k = Math.min(1, dt * 10);
+              self.vx += ((d > 1 ? (dx / d) * want : 0) + wx - self.vx) * k;
+              self.vy += ((d > 1 ? (dy / d) * want : 0) + wy - self.vy) * k;
+              self.x += self.vx * dt; self.y += self.vy * dt;
+              const fx = self.x - tw.x, fy = self.y - tw.y, fr = Math.hypot(fx, fy), lim = Math.max(0, tw.range - 4);
+              if (fr > lim) { self.x = tw.x + (fx / fr) * lim; self.y = tw.y + (fy / fr) * lim; }   // cannot leave the tower's range
+              if (Math.hypot(self.vx, self.vy) > 8) self.face = Math.atan2(self.vy, self.vx);
+              self.fuse += dt;                                                           // the fuse always burns, hunting or not
+              const r = s.radius * cell;
+              if (self.busy) {
+                  for (const e of world.enemiesInRange(self.x, self.y, r)) world.damage(e, s.dps * dt, self.hue, { dot: true });
+                  if (Math.random() < dt * 30) world.spark(self.x, self.y, self.hue, { speed: 40, max: 0.2, size: 1.6 });
+              }
+              if (self.fuse >= s.fuse) {                                                 // boom
+                  for (const e of world.enemiesInRange(self.x, self.y, r)) world.damage(e, s.boom, self.hue);
+                  world.burst(self.x, self.y, self.hue, 22, 240);
+                  world.ring(self.x, self.y, self.hue, r, 0.4, 3);
+                  world.ring(self.x, self.y, self.hue, r * 0.55, 0.3, 2);
+                  world.count("blasts");
+                  self.dead = true;
+              }
+          },
+          draw(g, self) {
+              const s = self.tower.def.baseStats, f = Math.min(1, self.fuse / s.fuse), hot = f > 0.7;
+              const blink = hot ? Math.sin(self.age * (14 + 30 * f)) > 0 : Math.sin(self.age * 5) > 0.6;
+              if (self.r) {                                                              // the robot's range: everything inside takes its damage and the blast
+                  g.save(); g.shadowBlur = 0;
+                  const pulse = hot ? 0.5 + 0.5 * Math.sin(self.age * (14 + 30 * f)) : 0;
+                  g.fillStyle = hsl(self.hue, 0.05 + 0.07 * f + 0.06 * pulse, 62);
+                  g.beginPath(); g.arc(0, 0, self.r, 0, Math.PI * 2); g.fill();
+                  g.strokeStyle = hsl(self.hue, 0.3 + 0.35 * f + 0.2 * pulse, 70); g.lineWidth = 1.2; g.setLineDash([5, 4]);
+                  g.beginPath(); g.arc(0, 0, self.r, self.age * 0.4, self.age * 0.4 + Math.PI * 2); g.stroke();
+                  g.restore();
+              }
+              glow(g, hsl(self.hue), 10);
+              g.save(); g.rotate(self.face + Math.PI / 2);
+              g.fillStyle = "#04050c"; g.strokeStyle = hsl(self.hue, 1, 62); g.lineWidth = 1.6;
+              g.beginPath(); for (let i = 0; i < 3; i++) { const a = -Math.PI / 2 + (i * Math.PI * 2) / 3; g.lineTo(Math.cos(a) * 6.5, Math.sin(a) * 6.5); } g.closePath(); g.fill(); g.stroke();
+              g.restore();
+              g.shadowBlur = 0; g.fillStyle = blink ? "#fff" : hsl(self.hue, 1, 70);
+              g.beginPath(); g.arc(0, 0, 1.8, 0, Math.PI * 2); g.fill();
+              if (f > 0) { g.strokeStyle = hsl(self.hue, 1, hot ? 85 : 62); g.lineWidth = 1.5; g.beginPath(); g.arc(0, 0, 9.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); g.stroke(); }   // fuse ring
+          },
+      };
+  }
+
   // Echo: a delayed second hit on the same enemy, announced by a ring that closes in on it.
   function makeEcho(target, damage, hue, delay) {
       return {
@@ -2214,6 +2295,61 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           },
       },
 
+      /* ---- Orange tier 2: robot launcher (no name yet) ------------------ */
+      {
+          id: "orange2",
+          tier: 2,                                                          // position in its colour set (1-3)
+          name: "Orange Tower II",
+          cost: 350,
+          hp: 800,                                                           // tower health (low)
+          respawn: 2,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
+          hue: 28,
+          baseStats: { range: 3.5, bots: 1, speed: 3, dps: 20, boom: 120, radius: 2, fuse: 5, relaunch: 1.2 },   // range & radius in cells; speed in cells/s; dps = damage per second to everything around a robot; boom = blast when the fuse ends; fuse & relaunch in seconds
+          scale: { boom: { power: 0.9 }, dps: { power: 0.15 }, speed: { speed: 1, mode: "rate" }, range: { tech: 0.02 }, bots: { energy: 0.008, mode: "count" } },
+          text: ["Launches {bots} robots that chase enemies inside the tower's range, dealing {dps} damage per second around themselves.", "When its {fuse:s} fuse runs out a robot explodes for {boom} damage in a {radius}-cell area and is lost; a new one is launched {relaunch:s} later.", "Robot speed {speed} cells/s · Range {range} cells"],
+          onDeath({ self }) { self.bots = []; self.cd = 0; },                // the robots vanish by themselves when they see their tower is down
+          step({ dt, self, world }) {
+              const s = self.def.baseStats;
+              self.age = (self.age ?? 0) + dt;
+              self.cd = (self.cd ?? 0) - dt;
+              self.bots = (self.bots ?? []).filter((b) => !b.dead);
+              if (self.bots.length >= Math.floor(s.bots + 1e-9) || self.cd > 0) return;
+              if (!world.enemiesInRange(self.x, self.y, self.range).length) return;      // launches only when there is something to chase
+              const b = makeBot(self, self.bots);
+              self.bots.push(b); world.spawn(b);
+              self.cd = s.relaunch;
+              world.ring(self.x, self.y, self.hue, 22, 0.25, 2);
+          },
+          draw(tower, g) {
+              const aim = tower.aim ?? 0;
+              const poly = (n, r) => { g.beginPath(); for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (i * Math.PI * 2) / n; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.closePath(); };
+              // polygon
+              g.save(); g.translate(0, 0);
+              g.shadowBlur = 0; poly(3, 10);
+              g.fillStyle = hsl(tower.hue, 1, 62); g.fill();
+              g.restore();
+              // body
+              g.save(); g.translate(0, 0); g.rotate((22.5 * Math.PI) / 180);
+              g.shadowBlur = 0; poly(8, 19);
+              g.fillStyle = "#04050c"; g.fill();
+              g.strokeStyle = hsl(tower.hue, 1, 62); g.lineWidth = 2; g.stroke();
+              g.restore();
+              // rect (x4)
+              for (let i = 0; i < 4; i++) {
+                  g.save(); g.rotate((i * Math.PI * 2) / 4); g.translate(0, -6.5);
+                  g.shadowBlur = 0; g.beginPath(); g.rect(-17.25, -1.25, 34.5, 2.5);
+                  g.fillStyle = hsl(tower.hue, 1, 62); g.fill();
+                  g.restore();
+              }
+              // circle
+              g.save(); g.translate(0, 0);
+              g.shadowBlur = 0; g.beginPath(); g.arc(0, 0, 10.5, 0, Math.PI * 2);
+              g.fillStyle = hsl(tower.hue, 1, 62); g.fill();
+              g.restore();
+              // LAYERS [{"id":3,"name":"polygon","type":"poly","x":0,"y":0,"rot":0,"fm":"hue","fl":62,"fc":"#ffffff","sm":"none","sl":85,"sc":"#ffffff","lw":2,"glow":0,"gl":false,"a":1,"aim":false,"vis":true,"rep":1,"grp":null,"n":3,"r":10},{"id":1,"name":"body","type":"poly","x":0,"y":0,"rot":22.5,"fm":"fixed","fl":62,"fc":"#04050c","sm":"hue","sl":62,"sc":"#ffffff","lw":2,"glow":14,"gl":false,"a":1,"aim":false,"vis":true,"rep":1,"grp":null,"n":8,"r":19},{"id":6,"name":"rect","type":"rect","x":0,"y":-6.5,"rot":0,"fm":"hue","fl":62,"fc":"#ffffff","sm":"none","sl":85,"sc":"#ffffff","lw":2,"glow":0,"gl":false,"a":1,"aim":false,"vis":true,"rep":4,"grp":null,"n":null,"w":34.5,"h":2.5},{"id":7,"name":"circle","type":"circle","x":0,"y":0,"rot":0,"fm":"hue","fl":62,"fc":"#ffffff","sm":"none","sl":85,"sc":"#ffffff","lw":2,"glow":0,"gl":false,"a":1,"aim":false,"vis":true,"rep":1,"grp":null,"r":10.5}]
+          },
+      },
+
       // ---- Other towers disabled for now (re-enable one by one by removing the leading "// ") ----
   //     /* ---- 0. Pulse ------------------------------------------------- */
   //     {
@@ -3480,8 +3616,11 @@ const tracker = (() => {
 const CELL = 40;
 let COLS = 20, ROWS = 12, W = COLS * CELL, H = ROWS * CELL;   // level size in cells / px: set by buildMap() from the current map
 const DT = 1 / 60;                       // fixed timestep
-const START_GOLD = 75, SELL_REFUND = 0.7;
-const costOf = (def) => (CHEATS.freedom ? 0 : def.cost);     // FREEDOM: every tower is free until the page is refreshed
+const VIEW_MARGIN = CELL;                // empty space kept around the level on every side (px at 1x): the selected tower's menu always has room to show
+
+const START_GOLD = 100, SELL_REFUND = 0.7;
+const COST_SURCHARGE = (n) => 10 * n ** 2 - 5 * n;                          // global price rise: gold added to every tower's price when there are n towers on the map (working or waiting to respawn). Keep it rising with n, so selling a tower always makes the next one cheaper. Selling ignores it (refunds use the tower's base cost)
+const costOf = (def) => (CHEATS.freedom ? 0 : Math.round(def.cost + COST_SURCHARGE(world.towers.length)));     // FREEDOM: every tower is free until the page is refreshed
 const CHEATS = { power: false, godlike: false, freedom: false };                   // session-only modifiers from the secret box on the main menu: never saved
 let NEXUS_HP = 100;                                              // the current map's total nexus health: set by newGame() from the map's `nexusHp`
 const ATTACK_TILES = 3;                                          // an enemy attacks every this many tiles travelled (at a tile centre), starting at a random phase
@@ -4130,6 +4269,7 @@ const GLYPHS = {
     c.lineWidth = 1.8; c.beginPath(); c.moveTo(-6, 0); c.lineTo(6, 0); c.moveTo(0, -6); c.lineTo(0, 6); c.stroke();
     for (let i = 0; i < 4; i++) { c.save(); c.rotate((i * Math.PI) / 2); c.beginPath(); c.moveTo(7, 0); c.lineTo(3.5, -3); c.lineTo(3.5, 3); c.closePath(); c.fill(); c.restore(); }
   },
+  gold(c) { c.lineWidth = 1.8; c.beginPath(); c.arc(0, 0, 7, 0, Math.PI * 2); c.stroke(); c.beginPath(); c.moveTo(0, -3.8); c.lineTo(3.3, 0); c.lineTo(0, 3.8); c.lineTo(-3.3, 0); c.closePath(); c.fill(); },   // a coin with the gold diamond
   wall(c) { c.lineWidth = 1.8; c.strokeRect(-7, -6, 14, 12); c.beginPath(); c.moveTo(-7, 0); c.lineTo(7, 0); c.moveTo(-2, -6); c.lineTo(-2, 0); c.moveTo(2, 0); c.lineTo(2, 6); c.stroke(); },   // a brick wall
   // docker(c) { c.lineWidth = 2; c.beginPath(); c.moveTo(0, -7); c.lineTo(0, 2); c.moveTo(-4, -2); c.lineTo(0, 2); c.lineTo(4, -2); c.moveTo(-7, 4); c.lineTo(-7, 7); c.lineTo(7, 7); c.lineTo(7, 4); c.stroke(); },
 };
@@ -4258,6 +4398,16 @@ ITEMS.move = {
     return "keep";                                                // not used up until the move is made (see doMove)
   },
 };
+// Gold reward: not an inventory item. Picking it on the reward screen pays gold (see chooseItem). The amount is fixed when it is offered: 10% of the gold held, to the nearest 100, at least 100.
+// `pct` is true when 10% really is about that much (10% >= 100, i.e. 1000+ gold held); below that the 100 is a plain minimum and the card does not talk about percentages.
+ITEMS.gold = {
+  tint: () => 50,
+  name: (it) => (it?.amount ? `${it.amount} gold` : "Gold"),
+  short: (it) => (it?.pct ? "10% of the gold you have right now." : "A bundle of gold."),
+  desc: (it) => (it?.pct ? "10% of the gold you have right now." : "A bundle of gold."),
+  draw: (it, x, y, t, scale = 1, alpha = 1, c) => drawBadge(c, x, y, 50, t, scale, alpha, GLYPHS.gold),
+  use() { return false; },
+};
 ITEMS.wallremover = {
   tint: () => 270,
   cell: true,                                                    // works on a map square, not on a tower (see useItemAt)
@@ -4371,16 +4521,22 @@ world.dropCoins = (x, y, n, value = 5) => {                                     
   }
 };
 
-const DROP_WEIGHTS = [["heal", 9], ["power", 9], ["speed", 9], ["tech", 9], ["energy", 9], ["crystal", 9], ["wallremover", 9], ["move", 7], ...Object.keys(DUALS).map((k) => [k, 5])];   // every normal item is equally likely; only the rare ones (move, the dual boosters) come up less often
+const DROP_WEIGHTS = [["heal", 9], ["power", 9], ["speed", 9], ["tech", 9], ["energy", 9], ["crystal", 9], ["wallremover", 9], ["gold", 9], ["move", 7], ...Object.keys(DUALS).map((k) => [k, 5])];   // every normal item is equally likely; only the rare ones (move, the dual boosters) come up less often
 // A booster belongs to its stat's colour (Power red, Speed blue, Tech yellow, Energy green). Crystals recolour any tower, so they appear once a map has more than one colour (on a one-colour map they would change nothing). The rest are colourless.
 const itemAllowed = (kind) => (kind in STATS ? hueAllowed(STATS[kind].tint) : kind in DUALS ? dualUnlocked(kind) && DUALS[kind].stats.every((s) => hueAllowed(STATS[s].tint)) : kind === "crystal" ? allowedHues().length > 1 : kind === "wallremover" ? terrain.some((row) => row.includes("W")) : true);
 function makeItem(kind, e) {
+  if (kind === "gold") {
+    const tenth = Math.max(0, world.gold) * 0.1;
+    return { kind, amount: Math.max(100, Math.round(tenth / 100) * 100), pct: tenth >= 100 };   // 10% to the nearest 100, never under 100; it only says "10%" when that is what it really is
+  }
   if (kind !== "crystal") return { kind };
   const hues = allowedHues();
   return { kind, hue: e.hue != null ? e.hue : hues[Math.floor(Math.random() * hues.length)] };   // a crystal of the enemy's colour (random for white enemies)
 }
 // The reward screen offers PICK_COUNT different items (weighted by DROP_WEIGHTS); the player keeps one.
 const PICK_COUNT = 3, PICK_DELAY = 0.7, ITEM_PICK_EVERY = 5;   // item choices: 3 per ITEM_PICK_EVERY waves (the other waves give a stat pick); real seconds between the last enemy and the screen
+const PACKET_KINDS = ["heal", "move", "wallremover"], PACKET_COUNT = 5;        // single-use packets come in a stack: picking one on the reward screen gives PACKET_COUNT of them
+const itemAmount = (it) => (PACKET_KINDS.includes(it.kind) ? PACKET_COUNT : 1);   // how many of an item one pick gives
 function rollOffer(e) {
   const pool = DROP_WEIGHTS.filter(([k]) => itemAllowed(k)).map((x) => [...x]), items = [];
   while (items.length < PICK_COUNT && pool.length) {
@@ -4421,7 +4577,7 @@ function newGame(map = mapIndex, variant = pickVariant()) {
   tracker.reset();                                                                         // fresh statistics each game
   hueBag = []; lastHue = undefined; typeBag = []; lastDef = null;                          // fresh bag each game
   G = { wave: 0, spawn: null, nextSpec: firstSpec(), over: false,
-        placing: null, items: [], incoming: [], offers: [], points: noStats(), offerT: 0, pick: null, held: null, selected: null, msg: "", msgT: 0,
+        placing: null, items: [], incoming: [], goldIncoming: 0, offers: [], points: noStats(), offerT: 0, pick: null, held: null, selected: null, msg: "", msgT: 0,
         shake: 0, nexusFlash: 0 };
   itemVer++;
   if (ui.overlay) ui.overlay.style.display = "none";
@@ -4714,9 +4870,9 @@ const mouse = { x: -1, y: -1, in: false };      // cursor in LEVEL coordinates
 // Camera: the canvas fills the stage (w x h px); the level is drawn at scale s, scrolled by (x, y) px, centred (ox, oy) when smaller than the stage.
 const view = { w: 800, h: 480, s: 1, x: 0, y: 0, ox: 0, oy: 0 };
 function clampView() {
-  const lw = W * view.s, lh = H * view.s;
-  view.ox = lw < view.w ? (view.w - lw) / 2 : 0;
-  view.oy = lh < view.h ? (view.h - lh) / 2 : 0;
+  const m = VIEW_MARGIN * view.s, lw = W * view.s + 2 * m, lh = H * view.s + 2 * m;   // the level plus its margin
+  view.ox = (lw < view.w ? (view.w - lw) / 2 : 0) + m;
+  view.oy = (lh < view.h ? (view.h - lh) / 2 : 0) + m;
   view.x = lw <= view.w ? 0 : Math.max(0, Math.min(lw - view.w, view.x));
   view.y = lh <= view.h ? 0 : Math.max(0, Math.min(lh - view.h, view.y));
 }
@@ -5272,7 +5428,8 @@ ui.towerBtns = TOWERS.map((def) => {
   const cg = cv.getContext("2d"); cg.dpr = 0.25; cg.setTransform(dpr, 0, 0, dpr, 0, 0); cg.translate(20, 20);   // dpr 0.25 = a small glow that stays inside the tile
   try { def.draw({ def, x: 0, y: 0, hue: def.hue ?? null, aim: 0, age: 1, flash: 0, cd: 0, range: 0, sockets: def.sockets ? Array(def.sockets).fill(null) : undefined }, cg); drawCore(cg, def.hue ?? null, 1, 0); }   // range 0: no aura, just the tower
   catch (err) { /* an icon that fails to draw is just left empty */ }
-  b.append(cv, el("span", "color:#ffe066;font-size:13px;font-weight:700;", `${costOf(def)}g`));
+  const priceEl = el("span", "color:#ffe066;font-size:13px;font-weight:700;", `${costOf(def)}g`);
+  b.append(cv, priceEl); b.priceEl = priceEl;
   b.onclick = () => { G.placing = G.placing === def ? null : def; G.selected = null; G.held = null; G.moving = null; };
   hoverTip(b, (a) => towerTip(def, a));
   pT.append(b); return { def, b };
@@ -5280,7 +5437,29 @@ ui.towerBtns = TOWERS.map((def) => {
 
 // floating info over the level: selected tower (bottom-left), enemy under the cursor (top-left)
 ui.sel = el("div", "min-height:0;flex:0 1 auto;overflow-y:auto;color:#c9d6f5;");   // scrolls when the stage is short
-ui.sell = el("button", "margin-top:6px;display:none;flex:none;", "", "nb");
+// the selected tower's menu: a ring around the tower itself with four round buttons (sell + the three item slots), symbols only
+const RADIAL_SELL = `<svg viewBox="0 0 24 24" style="display:block;pointer-events:none;width:58%;height:58%"><circle cx="12" cy="12" r="8.5" fill="none" stroke="#ffe066" stroke-width="2"/><circle cx="12" cy="12" r="4.5" fill="none" stroke="#ffe066" stroke-width="1.4" opacity=".55"/><path d="M12 9v6" stroke="#ffe066" stroke-width="2" stroke-linecap="round"/></svg>`;
+const RADIAL_EMPTY = `<svg viewBox="0 0 24 24" style="display:block;pointer-events:none;width:50%;height:50%"><rect x="7" y="7" width="10" height="10" transform="rotate(45 12 12)" fill="none" stroke="#5a6f9e" stroke-width="1.6" stroke-dasharray="3 2.4"/></svg>`;
+const RADIAL_ANGLES = [-90, 0, 90, 180];                                 // sell on top, then slots 1, 2, 3 clockwise
+ui.radial = el("div", "position:absolute;left:0;top:0;width:0;height:0;display:none;pointer-events:none;z-index:6;");
+ui.radialRing = el("div", "position:absolute;border-radius:50%;box-sizing:border-box;border:1.5px solid rgba(160,190,255,.55);box-shadow:0 0 14px rgba(60,100,220,.3);transform:translate(-50%,-50%);pointer-events:none;");
+ui.sell = el("button", "position:absolute;padding:0;display:flex;align-items:center;justify-content:center;border-radius:50%;transform:translate(-50%,-50%);pointer-events:auto;background:#0a0e1c;opacity:1;", "", "nb");
+ui.sell.innerHTML = RADIAL_SELL;
+ui.slotBtns = [0, 1, 2].map(() => { const b = el("button", "position:absolute;padding:0;display:flex;align-items:center;justify-content:center;border-radius:50%;transform:translate(-50%,-50%);pointer-events:auto;background:#0a0e1c;opacity:1;", "", "nb"); return b; });
+ui.radialTip = el("div", "position:absolute;transform:translate(-50%,-50%);display:none;white-space:nowrap;pointer-events:none;padding:2px 7px;border-radius:9px;background:rgba(4,5,12,.88);border:1px solid rgba(160,190,255,.45);color:#fff;font-size:12px;font-weight:700;letter-spacing:.02em;");   // short label in the middle of the ring while a button is hovered
+ui.radialHover = null;
+const radialLabel = (b, t) => {                                          // a few characters per button
+  if (b === ui.sell) return `Sell +${Math.round(t.cost * SELL_REFUND)}g`;
+  const it = t.slots[ui.slotBtns.indexOf(b)];
+  if (!it) return "Empty";
+  if (it.kind in STATS) return `${STATS[it.kind].name} +${BOOST}`;
+  if (DUALS[it.kind]) return DUALS[it.kind].name;
+  if (it.kind === "crystal") return `${colorName(it.hue)}`;
+  return ITEMS[it.kind].name(it);
+};
+for (const b of [ui.sell, ...ui.slotBtns]) { b.onmouseenter = () => { ui.radialHover = b; }; b.onmouseleave = () => { if (ui.radialHover === b) ui.radialHover = null; }; }
+ui.radialDim = el("div", "position:absolute;left:0;top:0;pointer-events:none;");   // darkens the whole level except a circle around the tower
+ui.radial.append(ui.radialDim, ui.radialRing, ui.sell, ...ui.slotBtns, ui.radialTip);
 ui.sell.onclick = () => {
   const t = G.selected; if (!t) return;
   const refund = Math.round(t.cost * SELL_REFUND);
@@ -5295,15 +5474,14 @@ ui.sell.onclick = () => {
   G.selected = null;
 };
 ui.selPanel = el("div", "position:absolute;left:10px;bottom:10px;max-width:min(340px,70%);max-height:calc(100% - 20px);flex-direction:column;align-items:flex-start;box-sizing:border-box;display:none;", "", "panel");
-ui.slotRow = el("div", "display:none;gap:6px;margin-top:6px;flex:none;");
-ui.selPanel.append(el("div", "", "Selected tower", "head"), ui.sel, ui.slotRow, ui.sell);
+ui.selPanel.append(el("div", "", "Selected tower", "head"), ui.sel);
 ui.towerHover = el("div", "color:#c9d6f5;");
 ui.towerPanel = el("div", "position:absolute;left:10px;top:10px;max-width:min(340px,70%);display:none;pointer-events:none;", "", "panel");
 ui.towerPanel.append(ui.towerHover);
 ui.hover = el("div", "color:#c9d6f5;");
 ui.hoverPanel = el("div", "position:absolute;left:10px;top:10px;max-width:min(340px,70%);display:none;pointer-events:none;", "", "panel");
 ui.hoverPanel.append(el("div", "", "Enemy under cursor", "head"), ui.hover);
-stage.append(ui.selPanel, ui.hoverPanel, ui.towerPanel, ui.overlay);
+stage.append(ui.selPanel, ui.hoverPanel, ui.towerPanel, ui.radial, ui.overlay);
 
 // an item being dragged follows the cursor while it is outside the level (inside, the canvas draws it)
 ui.dragGhost = el("div", "position:fixed;display:none;width:14px;height:14px;transform:translate(-50%,-50%) rotate(45deg);pointer-events:none;z-index:50;border:2px solid #fff;");
@@ -5378,7 +5556,7 @@ mobileMQ.addEventListener("change", () => resizeView());
 function resizeView() {
   view.w = Math.max(1, stage.clientWidth); view.h = Math.max(1, stage.clientHeight);
   const portraitPhone = mobileMQ.matches && view.w < view.h;
-  const fit = portraitPhone ? view.w / W : Math.min(view.w / W, view.h / H);                 // portrait phone: fill the full width and scroll vertically (drag to pan)
+  const fit = portraitPhone ? view.w / (W + 2 * VIEW_MARGIN) : Math.min(view.w / (W + 2 * VIEW_MARGIN), view.h / (H + 2 * VIEW_MARGIN));                 // portrait phone: fill the full width and scroll vertically (drag to pan)
   const s = Math.max(mobileMQ.matches ? (view.w < view.h ? 0.1 : 0.6) : 0.5, Math.min(2, fit));   // fit the whole level (zoom in up to 2x); only very small screens scroll
   view.x *= s / view.s; view.y *= s / view.s; view.s = s;
   canvas.width = Math.round(view.w * dpr); canvas.height = Math.round(view.h * dpr);
@@ -5469,7 +5647,9 @@ function updateUI() {
   const hues = loadoutHues();
   for (const { def, b } of ui.towerBtns) {
     b.style.display = hues.includes(def.hue) ? "" : "none";            // only the towers of the sets picked on the main menu (and unlocked)
-    b.classList.toggle("poor", world.gold < costOf(def));                 // can't afford it yet: greyed out (still hoverable for its stats)
+    const price = costOf(def), label = `${price}g`;
+    if (b.priceEl.textContent !== label) b.priceEl.textContent = label;     // the price moves with the number of towers
+    b.classList.toggle("poor", world.gold < price);                 // can't afford it yet: greyed out (still hoverable for its stats)
     b.style.borderColor = G.placing === def ? "#fff" : "#1f3a6e";
     b.style.boxShadow = G.placing === def ? "0 0 12px rgba(255,255,255,.6)" : "none";
   }
@@ -5506,35 +5686,52 @@ function updateUI() {
   if (G.moving) {
     delete ui.sel.dataset.k;
     ui.sel.textContent = `Moving ${G.moving.tw.def.name}: click a free square for it. Right-click or Esc to cancel.`;
-    ui.sell.style.display = "none";
   } else if (t) {
-    towerDetails(ui.sel, t, !desktopUI());                               // desktop: just the name here, the details show on hover (see below)
-    ui.sell.style.display = "block";
-    ui.sell.textContent = `Sell (+${Math.round(t.cost * SELL_REFUND)}g)`;
+    towerDetails(ui.sel, t, !desktopUI());                               // desktop: nothing here (the menu is around the tower, the details show on hover); mobile: the details
   } else {
     ui.sel.textContent = ""; delete ui.sel.dataset.k;
-    ui.sell.style.display = "none";
   }
-  const slotKey = t && !G.moving ? `${t.uid}:${t.slots.map((x) => x.id).join(",")}` : "";      // slot row: one box per slot, click a filled one to take the item out
+  ui.selPanel.style.display = G.moving || (t && !desktopUI()) ? "flex" : "none";   // desktop: the old bottom-left panel only shows the move hint
+
+  const slotKey = t && !G.moving ? `${t.uid}:${t.slots.map((x) => x.id).join(",")}` : "";      // slot buttons: one per slot, click a filled one to take the item out
   if (slotKey !== ui.slotKey) {
     ui.slotKey = slotKey;
-    ui.slotRow.replaceChildren();
     if (slotKey) for (let i = 0; i < SLOT_MAX; i++) {
-      const it = t.slots[i];
-      const sb = el("button", `width:36px;height:36px;padding:0;display:flex;align-items:center;justify-content:center;border-style:${it ? "solid" : "dashed"};`, "", "nb");
+      const it = t.slots[i], sb = ui.slotBtns[i];
+      sb.replaceChildren(); sb.onclick = null; sb.disabled = false;      // (never disabled: a disabled button gets no hover events, and the empty ones show a label too)
+      sb.style.borderStyle = it ? "solid" : "dashed";
       if (it) {
         const cv = document.createElement("canvas");
-        cv.width = cv.height = 30 * dpr; cv.style.cssText = "width:30px;height:30px;display:block;pointer-events:none;";
+        cv.width = cv.height = 36 * dpr; cv.style.cssText = "width:75%;height:75%;display:block;pointer-events:none;";
         const cg = cv.getContext("2d"); cg.setTransform(dpr, 0, 0, dpr, 0, 0);
-        try { ITEMS[it.kind].draw(it, 15, 15, 0, 0.95, 1, cg); } catch (err) { /* icon left empty */ }
+        try { ITEMS[it.kind].draw(it, 18, 18, 0, 1.15, 1, cg); } catch (err) { /* icon left empty */ }
         sb.append(cv); sb.title = ITEMS[it.kind].name(it) + " (click to take it out)"; sb.setAttribute("aria-label", sb.title);
         sb.onclick = () => removeSlot(t, it);
-      } else { sb.disabled = true; sb.setAttribute("aria-label", "Empty slot"); }
-      ui.slotRow.append(sb);
+      } else { sb.innerHTML = RADIAL_EMPTY; sb.title = ""; sb.setAttribute("aria-label", "Empty slot"); }
     }
   }
-  ui.slotRow.style.display = slotKey ? "flex" : "none";
-  ui.selPanel.style.display = t || G.moving ? "flex" : "none";          // (nothing is shown while just placing a tower)
+  if (slotKey) {                                                       // the ring around the tower: placed over it, so it follows the view
+    const st = stage.getBoundingClientRect(), cr = canvas.getBoundingClientRect();
+    const cx = cr.left - st.left + view.ox - view.x + t.x * view.s, cy = cr.top - st.top + view.oy - view.y + t.y * view.s;
+    const d = CELL * view.s, R = d + 6;                                // each button is about one cell across; the ring sits one cell out from the tower's centre
+    const Ro = R + d / 2 + 4;                                           // the lit circle: encloses the tower and all four buttons
+    const rs = ui.radialRing.style; rs.left = cx + "px"; rs.top = cy + "px"; rs.width = rs.height = Ro * 2 + "px";
+    const dm = ui.radialDim.style; dm.width = st.width + "px"; dm.height = st.height + "px";
+    dm.background = `radial-gradient(circle at ${cx}px ${cy}px, rgba(0,0,0,0) ${Ro - 1}px, rgba(0,0,0,.5) ${Ro + 3}px)`;
+    const put = (el2, ang) => {
+      const a2 = (ang * Math.PI) / 180, h = d / 2;
+      el2.style.width = el2.style.height = d + "px";
+      el2.style.left = Math.max(h, Math.min(st.width - h, cx + Math.cos(a2) * R)) + "px";     // never pushed out of the level view
+      el2.style.top = Math.max(h, Math.min(st.height - h, cy + Math.sin(a2) * R)) + "px";
+    };
+    put(ui.sell, RADIAL_ANGLES[0]);
+    ui.slotBtns.forEach((b2, i) => put(b2, RADIAL_ANGLES[i + 1]));
+    ui.sell.title = `Sell (+${Math.round(t.cost * SELL_REFUND)}g)`; ui.sell.setAttribute("aria-label", ui.sell.title);
+    const ts = ui.radialTip.style;
+    if (ui.radialHover) { ui.radialTip.textContent = radialLabel(ui.radialHover, t); ts.left = cx + "px"; ts.top = cy + "px"; ts.display = "block"; }
+    else ts.display = "none";
+  } else { ui.radialHover = null; ui.radialTip.style.display = "none"; }
+  ui.radial.style.display = slotKey ? "block" : "none";                // (nothing is shown while just placing a tower or moving one)
 
   // wave boxes: the wave in play (or last played) and the next one
   const sp = G.nextSpec || (G.spawn ? G.spawn.spec : null);              // the selected wave; while a wave is in play (nothing selected yet) that wave itself
@@ -5621,7 +5818,7 @@ function doMove(c, r) {
 const towerSrc = (def) => `${hueKey(def.hue ?? null)}.tier${def.tier ?? 0}`;
 function makeTower(def, c, r) {                                          // a fresh tower of this type on cell (c, r)
   const tw = { def, col: c, row: r, x: (c + 0.5) * CELL, y: (r + 0.5) * CELL,
-               hue: def.hue ?? null, range: def.baseStats.range * CELL, cost: costOf(def), born: world.time,
+               hue: def.hue ?? null, range: def.baseStats.range * CELL, cost: def.cost, born: world.time,
                hp: def.hp, maxHp: def.hp, state: "alive", uid: ++towerUid,
                shopDef: def, slots: [], perm: noStats(), baseHue: def.hue ?? null, src: towerSrc(def),
                sockets: def.sockets ? Array(def.sockets).fill(null) : undefined };   // hue null = white
@@ -5877,8 +6074,13 @@ function openPick() {
     const cv = document.createElement("canvas"); cv.width = cv.height = PICK_PX * dpr;
     const have = G.items.filter((x) => groupKey(x) === groupKey(it)).length;
     if (offer.stat) { b.classList.add("stat"); b.append(cv, el("span", "", `${STATS[it.kind].name} +1`, "nm")); }
-    else b.append(cv, el("span", "", def.rarity ?? "\u00a0", "rar"), el("span", "", def.name(it), "nm"),
-             el("span", "", def.short, "ds"), el("span", "", have ? `You have ${have}` : "", "own"));
+    else {
+      const amount = itemAmount(it), ic = el("div", "position:relative;width:96px;height:96px;flex:none;");
+      ic.append(cv);
+      if (amount > 1) ic.append(el("span", "position:absolute;right:-6px;bottom:-4px;padding:1px 7px;border-radius:9px;background:#04050c;border:1.5px solid var(--t);color:var(--t);font-weight:800;font-size:14px;line-height:1.25;text-shadow:0 0 8px var(--t);box-shadow:0 0 10px color-mix(in srgb,var(--t) 50%,transparent);pointer-events:none;", `x${amount}`));
+      b.append(ic, el("span", "", def.rarity ?? "\u00a0", "rar"), el("span", "", def.name(it), "nm"),
+             el("span", "", typeof def.short === "function" ? def.short(it) : def.short, "ds"), el("span", "", have ? `You have ${have}` : "", "own"));
+    }
     const spec = offer.specs[i], edef = enemyDef(spec.enemyType);
     const wcv = document.createElement("canvas"); wcv.width = wcv.height = 40 * dpr;
     const wt = el("div", "", "", "wvt");
@@ -5922,21 +6124,58 @@ function chooseItem(i) {
   if (!pick || pick.chosen || performance.now() - pick.openedAt < PICK_ARM || !pick.cards[i]) return;
   pick.chosen = true;
   if (pick.stat) return chooseStat(i);
-  const { b, cv } = pick.cards[i], it = { ...pick.cards[i].it, id: ++itemId }, run = G;
+  if (pick.cards[i].it.kind === "gold") return chooseGold(i);
+  const { b, cv } = pick.cards[i], its = Array.from({ length: itemAmount(pick.cards[i].it) }, () => ({ ...pick.cards[i].it, id: ++itemId })), it = its[0], run = G;
   tracker.add(`itemsPicked.${it.kind}`);
   G.nextSpec = pick.cards[i].spec;                           // the wave shown under the card is the one that comes next
   const from = cv.getBoundingClientRect();                   // measured before the cards start to move
-  G.offers.shift(); G.incoming.push(it);
+  G.offers.shift(); G.incoming.push(...its);
   saveGame();                                                // saved at once: reloading can't re-roll or lose the choice
   b.classList.add("chosen"); pick.screen.classList.add("done");
   const done = () => {
     if (G !== run) return;
-    landItem(it);
+    for (const x of its) landItem(x);
     closePick();
     G.offerT = 0.35;                                         // a further queued choice follows shortly
   };
   if (!document.body.animate) return done();
   flyIcon(cv, from, inventorySpot(it), done);
+}
+// The gold card was chosen: coins pop out of the card and fly to the gold counter, each one paying its share when it lands.
+function chooseGold(i) {
+  const pick = G.pick, { b, cv, it } = pick.cards[i], run = G, total = it.amount;
+  tracker.add(`itemsPicked.${it.kind}`);
+  G.nextSpec = pick.cards[i].spec;                           // the wave shown under the card is the one that comes next
+  const from = cv.getBoundingClientRect();
+  G.offers.shift(); G.goldIncoming = (G.goldIncoming || 0) + total;
+  saveGame();                                                // the save counts the gold still in the air, so a reload can't lose it
+  b.classList.add("chosen"); pick.screen.classList.add("done");
+  const N = 7, share = Math.floor(total / N);
+  let landed = 0;
+  const land = (k) => {
+    if (G !== run) return;
+    const v = k === N - 1 ? total - share * (N - 1) : share;
+    world.gold += v; G.goldIncoming -= v; tracker.add("income.rewards", v);
+    if (++landed === N) { closePick(); G.offerT = 0.35; }
+  };
+  if (!document.body.animate) { for (let k = 0; k < N; k++) land(k); return; }
+  const gr = ui.gold.getBoundingClientRect(), ex = gr.left + gr.width / 2, ey = gr.top + gr.height / 2;
+  for (let k = 0; k < N; k++) {
+    const sx = from.left + from.width / 2 + (Math.random() - 0.5) * from.width * 0.5, sy = from.top + from.height / 2 + (Math.random() - 0.5) * from.height * 0.4;
+    const mx = (sx + ex) / 2 + (Math.random() - 0.5) * 140, my = Math.min(sy, ey) - 50 - Math.random() * 60;
+    const frames = [];
+    for (let j = 0; j <= 16; j++) {
+      const t = j / 16, u = 1 - t, pop = Math.min(1, t * 6);   // pops out of the card, then arcs to the counter
+      frames.push({ transform: `translate(${u * u * sx + 2 * u * t * mx + t * t * ex}px,${u * u * sy + 2 * u * t * my + t * t * ey}px) translate(-50%,-50%) scale(${pop * (1.2 - 0.5 * t)})`, opacity: j === 16 ? 0 : 1 });
+    }
+    const d = document.createElement("div");
+    d.className = "pick-flyer";
+    d.style.cssText = "position:fixed;left:0;top:0;width:16px;height:16px;z-index:9999;pointer-events:none;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff6c2,#ffd23f 55%,#e0a800);box-shadow:0 0 12px rgba(255,210,63,.9);opacity:0;";
+    document.body.append(d);
+    const a = d.animate(frames, { duration: 750, delay: k * 55, easing: "cubic-bezier(.45,0,.75,.55)", fill: "both" });
+    a.onfinish = () => { d.remove(); land(k); };
+    a.oncancel = () => d.remove();
+  }
 }
 // A stat card was chosen: +1 point for every tower, and the card's icon flies up to that stat's value in the top bar.
 function chooseStat(i) {
@@ -6085,12 +6324,13 @@ canvas.addEventListener("click", (ev) => {
     const def = G.placing;
     const why = placeCheck(c, r, true);
     if (why) return note(why);
-    if (world.gold < costOf(def)) return note("Not enough gold");
-    world.gold -= costOf(def);
+    const price = costOf(def);                                         // worked out once, before this tower raises it
+    if (world.gold < price) return note("Not enough gold");
+    world.gold -= price;
     grid[r][c] = "tower";
     if (TERRAIN[terrain[r][c]].walk) rebuildField();                   // a tower on open space changes the route
-    const tw = makeTower(def, c, r);
-    tracker.add(`built.${tw.src}`); tracker.add(`spent.${tw.src}`, costOf(def));
+    const tw = makeTower(def, c, r);                                    // (it keeps its base cost: selling never refunds the price rise)
+    tracker.add(`built.${tw.src}`); tracker.add(`spent.${tw.src}`, price);
     world.towers.push(tw);
     world.ring(tw.x, tw.y, tw.hue, tw.range * 0.6, 0.5, 3);            // placement animation
     world.burst(tw.x, tw.y, tw.hue, 12, 150);
@@ -6123,7 +6363,7 @@ function saveGame() {
     if (wiping || !G || G.over) return;
     if (G.wave === 0 && !world.towers.length) return;                    // nothing worth keeping yet (a fresh game)
     const data = {
-      v: 1, saved: Date.now(), won: !!G.won, map: MAPS[mapIndex].id, variant: mapVariant, wave: G.wave, gold: world.gold, nexusHp: world.nexusHp,
+      v: 1, saved: Date.now(), won: !!G.won, map: MAPS[mapIndex].id, variant: mapVariant, wave: G.wave, gold: world.gold + (G.goldIncoming || 0), nexusHp: world.nexusHp,
       nextSpec: G.nextSpec, spawn: G.spawn ? { spec: G.spawn.spec, left: G.spawn.left, timer: G.spawn.timer } : null,
       bags: { hueBag, lastHue: lastHue === undefined ? "u" : lastHue, typeBag: typeBag.map((d) => d.id), lastDef: lastDef ? lastDef.id : null },
       auto: autoWave, speed: speedIdx, itemId, items: [...G.items, ...G.incoming].map((it) => ({ ...it })),
