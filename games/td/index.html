@@ -1142,7 +1142,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 3,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 0,
           baseStats: { range: 4.5, rate: 1.0, damage: 30, radius: 1.2 },     // range & radius in cells, rate in shots/s
-          scale: { damage: { power: 0.2 }, rate: { speed: 1, mode: "rate" }, range: { tech: 0.02 }, radius: { energy: 0.008 } },
+          scale: { damage: { power: 2 }, rate: { speed: 25, mode: "rate" }, range: { tech: 0.5 }, radius: { energy: 0.2 } },
           text: ["Fires a homing missile that deals {damage} damage to every enemy within {radius} cells of the impact.", "Cooldown {rate:cd} · Range {range} cells"],
           onDeath({ self }) { self.cd = 0; self.flash = 0; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
@@ -1192,7 +1192,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 2,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 0,
           baseStats: { range: 5.5, dps: 40, duration: 1, recharge: 3, width: 6, burn: 8, burnTime: 4 },   // range in cells, dps while the beam is on, burn = dps of the debuff
-          scale: { dps: { power: 0.4 }, recharge: { speed: 1, mode: "haste" }, burn: { power: 0.08, tech: 0.1 }, range: { tech: 0.03 }, duration: { energy: 0.01 } },
+          scale: { dps: { power: 10 }, recharge: { speed: 25, mode: "haste" }, burn: { power: 2, tech: 2.5 }, range: { tech: 0.75 }, duration: { energy: 0.25 } },
           text: ["Fires a beam in a locked direction for {duration:s}, dealing {dps} damage per second to every enemy in the line and burning them for {burn} damage per second for {burnTime:s}.", "Cooldown {recharge:s} · Range {range} cells"],
           onDeath({ self }) { self.firing = 0; self.cool = 0; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
@@ -1276,7 +1276,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 1,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 0,
           baseStats: { range: 9, damage: 100, focus: 1.5, reload: 2.5 },      // range in cells, focus/reload in seconds
-          scale: { damage: { power: 1.2 }, reload: { speed: 1, mode: "haste" }, focus: { energy: 0.5, mode: "haste" }, range: { tech: 0.05 } },
+          scale: { damage: { power: 30 }, reload: { speed: 25, mode: "haste" }, focus: { energy: 12.5, mode: "haste" }, range: { tech: 1.25 } },
           text: ["Takes aim at the toughest enemy for {focus:s}, then deals {damage} damage with each shot while it stays on that target.", "Cooldown {reload:s} · Range {range} cells"],
           onDeath({ self }) { self.reload = 0; self.focus = 0; self.flash = 0; self.focusOn = null; self.sight = null; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
@@ -1373,7 +1373,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 3,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 215,
           baseStats: { range: 2.2, dps: 6, slow: 0.4, slowTime: 5 },                 // range in cells, dps = continuous damage, slow = speed removed, slowTime in seconds
-          scale: { dps: { power: 0.06 }, slow: { speed: 0.002, cap: 0.8 }, range: { tech: 0.01 }, slowTime: { energy: 0.1 } },
+          scale: { dps: { power: 1.5 }, slow: { speed: 0.05, cap: 0.8 }, range: { tech: 0.25 }, slowTime: { energy: 2.5 } },
           text: ["Constantly deals {dps} damage per second to every enemy in range and slows them by {slow:%} for {slowTime:s}.", "Range {range} cells"],
           step({ dt, self, world }) {
               const s = self.def.baseStats;
@@ -1425,7 +1425,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 2,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 215,
           baseStats: { range: 3.2, rate: 15, damage: 2, freezeChancePerStack: 0.05, freezeTime: 2, frozenBonus: 2 },   // range in cells, rate in shots/s, freezeChancePerStack = freeze chance per existing frost stack (per hit), freezeTime in seconds, frozenBonus = damage multiplier on frozen enemies
-          scale: { damage: { power: 0.02 }, rate: { speed: 1, mode: "rate" }, freezeChancePerStack: { tech: 0.0005 }, freezeTime: { energy: 0.02 } },
+          scale: { damage: { power: 0.5 }, rate: { speed: 25, mode: "rate" }, freezeChancePerStack: { tech: 0.0125 }, freezeTime: { energy: 0.5 } },
           text: ["Throws {rate} ice shards per second, each dealing {damage} damage and adding a frost stack.", "Each hit has a {freezeChancePerStack:%} chance per existing stack to freeze for {freezeTime:s}. Frozen enemies take {frozenBonus}x damage from it.", "Range {range} cells"],
           onDeath({ self }) { self.cd = 0; self.flash = 0; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
@@ -1502,7 +1502,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 1,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 215,
           baseStats: { range: 5, dps: 12, focusTime: 3, maxSlow: 0.8, pushBack: 10 },   // range in cells, dps = ray damage, focusTime in seconds, maxSlow = speed removed at full focus, pushBack in tiles
-          scale: { dps: { power: 0.12 }, focusTime: { speed: 1, mode: "haste" }, maxSlow: { tech: 0.001, cap: 0.95 }, pushBack: { energy: 0.1 } },
+          scale: { dps: { power: 3 }, focusTime: { speed: 25, mode: "haste" }, maxSlow: { tech: 0.025, cap: 0.95 }, pushBack: { energy: 2.5 } },
           text: ["Locks a ray on the leading enemy, dealing {dps} damage per second and slowing it by up to {maxSlow:%}.", "After {focusTime:s} of focus it throws the enemy {pushBack} tiles back along the path. An enemy can only be thrown back once.", "Range {range} cells"],
           onDeath({ self }) { self.focus = 0; self.focusOn = null; self.beam = null; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
@@ -1592,7 +1592,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 3,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 55,
           baseStats: { range: 4, rate: 0.9, damage: 14, chains: 3, jump: 2.2, falloff: 0.85, shock: 0.25, shockTime: 4 },   // range & jump in cells, shock = extra damage taken, shockTime in seconds
-          scale: { damage: { power: 0.14 }, rate: { speed: 1, mode: "rate" }, chains: { tech: 0.05, mode: "count" }, shock: { energy: 0.002 } },
+          scale: { damage: { power: 3.5 }, rate: { speed: 25, mode: "rate" }, chains: { tech: 1.25, mode: "count" }, shock: { energy: 0.05 } },
           text: ["Strikes up to {chains} enemies, jumping up to {jump} cells. The first takes {damage} damage and each jump deals {falloff:%} of the one before.", "Enemies hit take {shock:%} more damage for {shockTime:s}.", "Cooldown {rate:cd} · Range {range} cells"],
           onDeath({ self }) { self.cd = 0; self.flash = 0; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
@@ -1665,7 +1665,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 2,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 55,
           baseStats: { range: 3, drain: 6, targets: 2, charge: 90 },       // range in cells; drain = HP/s per target; targets = enemies drained at once; charge = HP that must be drained to fill the gauge
-          scale: { drain: { power: 0.05, speed: 0.04 }, targets: { tech: 0.05, mode: "count" }, charge: { energy: 0.6, mode: "haste" } },
+          scale: { drain: { power: 1.25, speed: 1 }, targets: { tech: 1.25, mode: "count" }, charge: { energy: 15, mode: "haste" } },
           text: ["Drains {drain} health per second from up to {targets} enemies.", `Every {charge} health drained pays out ${SIPHON_PAYOUT.min}-${SIPHON_PAYOUT.max} coins worth ${SIPHON_PAYOUT.value}g each.`, "Range {range} cells"],
           info: { Payout: `${SIPHON_PAYOUT.min}-${SIPHON_PAYOUT.max} coins x ${SIPHON_PAYOUT.value}g` },
           status: (t) => `gauge ${Math.round((t.charge ?? 0) * 100)}%`,    // shown in the selected-tower panel
@@ -1746,7 +1746,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 1,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 55,
           baseStats: { range: 4, damage: 100, chew: 25, reload: 1.2 },     // range in cells; damage = what it deals to the grabbed enemy (enemy defences apply); chew = enemy HP chewed per second; reload = shortest possible reload (s)
-          scale: { damage: { power: 1 }, reload: { speed: 1, mode: "haste" }, range: { tech: 0.03 }, chew: { energy: 0.25 } },
+          scale: { damage: { power: 25 }, reload: { speed: 25, mode: "haste" }, range: { tech: 0.75 }, chew: { energy: 6.25 } },
           text: ["Grabs the leading enemy, killing it at once and dealing {damage} damage to the meal.", "It then chews what health is left at {chew} per second before it can grab again.", "Minimum cooldown {reload:s} · Range {range} cells"],
           info: { Reload: "(enemy HP - damage) / chew" },
           status: (t) => t.hold ? `chewing ${Math.round(100 * (t.hold.chewT / t.hold.chewDur))}%` : t.arm ? "grabbing" : "ready",
@@ -1854,7 +1854,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 3,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 130,
           baseStats: { range: 4, dps: 30, capacity: 240, heal: 60 },       // range in cells; dps on enemies; capacity = HP of damage that fills the buffer; heal = buffer drained per second (so a discharge lasts capacity/heal seconds)
-          scale: { dps: { power: 0.3 }, capacity: { speed: 0.8, mode: "haste" }, range: { tech: 0.03 }, heal: { energy: 0.6 } },
+          scale: { dps: { power: 7.5 }, capacity: { speed: 20, mode: "haste" }, range: { tech: 0.75 }, heal: { energy: 15 } },
           text: ["Beams an enemy for {dps} damage per second. After dealing {capacity} damage, it pours the charge into the most damaged tower in range, fully repairing it.", "The charge drains at {heal} per second, then it attacks again.", "Range {range} cells"],
           info: { Mode: "attack, then heal" },
           status: (t) => `${t.healing ? "discharging" : "charging"} ${Math.round((t.buf ?? 0) * 100)}%`,   // shown in the selected-tower panel
@@ -1936,7 +1936,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 2,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 130,
           baseStats: { range: 4.5, rate: 0.5, damage: 70, radius: 1.5, heal: 25 },   // range & radius in cells, rate in shots/s; damage hits the target only; heal = HP given to each tower in the shockwave
-          scale: { damage: { power: 0.7 }, rate: { speed: 1, mode: "rate" }, radius: { tech: 0.01 }, heal: { energy: 0.25 } },
+          scale: { damage: { power: 17.5 }, rate: { speed: 25, mode: "rate" }, radius: { tech: 0.25 }, heal: { energy: 6.25 } },
           text: ["Fires a shell that deals {damage} damage to its target and releases a shockwave of radius {radius} cells that heals towers for {heal}.", "Cooldown {rate:cd} · Range {range} cells"],
           onDeath({ self }) { self.cd = 0; self.flash = 0; },                    // drop whatever it was in the middle of
           step({ dt, self, world }) {
@@ -1999,7 +1999,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 1,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 130,
           baseStats: { range: 1.3, rate: 0.75, damage: 120, radius: 0.55 },  // range & radius in cells (range = just the adjacent squares), rate in volleys/s; damage is per spike, 3 spikes per volley
-          scale: { damage: { power: 1.2 }, rate: { speed: 1, mode: "rate" }, radius: { tech: 0.004 }, armor: { energy: 1 } },
+          scale: { damage: { power: 30 }, rate: { speed: 25, mode: "rate" }, radius: { tech: 0.1 }, armor: { energy: 25 } },
           text: ["Sends out 3 spikes in a line, each dealing {damage} damage within {radius} cells.", "Has {armor:pt} armor. When destroyed, it heals the nexus by 1.", "Cooldown {rate:cd} · Range {range} cells"],
           info: { Spikes: "3 per volley", "On destruction": "heals the nexus by 1" },
           onDeath({ self, world }) {                                          // called by the engine with the same { self, world } shape as step
@@ -2065,7 +2065,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 3,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 280,
           baseStats: { range: 2.6, arc: 0.6, dps: 14, slow: 0.65, slowTime: 1.2, turn: 6 },   // range in cells, arc = half-angle of the spray (rad), dps = damage per second to everything in it, slow = speed removed, slowTime in seconds, turn = rad/s
-          scale: { dps: { power: 0.12 }, slow: { speed: 0.002, cap: 0.9 }, range: { tech: 0.01 }, slowTime: { energy: 0.03 } },
+          scale: { dps: { power: 3 }, slow: { speed: 0.05, cap: 0.9 }, range: { tech: 0.25 }, slowTime: { energy: 0.75 } },
           text: ["Constantly sprays a frost gas in a wide arc, dealing {dps} damage per second to every enemy in it and slowing them by {slow:%} for {slowTime:s}.", "Only the strongest slow on an enemy counts.", "Range {range} cells"],
           step({ dt, self, world }) {
               const s = self.def.baseStats;
@@ -2131,7 +2131,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 2,                                                        // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 280,
           baseStats: { range: 4.5, rate: 0.4, damage: 120, boom: 100, freezeTime: 1.5, link: 6 },   // range & link (max beam length) in cells, rate in shots/s, boom = explosion damage, freezeTime in seconds
-          scale: { damage: { power: 1.2 }, rate: { speed: 1, mode: "rate" }, range: { tech: 0.02 }, link: { tech: 0.04 }, freezeTime: { energy: 0.01, cap: 3 } },
+          scale: { damage: { power: 30 }, rate: { speed: 25, mode: "rate" }, range: { tech: 0.5 }, link: { tech: 1 }, freezeTime: { energy: 0.25, cap: 3 } },
           text: ["Fires a large, slow orb that deals {damage} damage to a single enemy and marks it.", "Links to other towers of this type up to {link} cells away. A marked enemy that enters a link beam explodes, taking {boom} more damage and freezing for {freezeTime:s}. This uses up the mark.", "{rate} shots per second · Range {range} cells"],
           info: { Mark: "lasts 8 s, refreshed by each hit" },
           onDeath({ self }) { self.links = []; self.touching = null; },        // drop its beams
@@ -2208,7 +2208,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 2,                                                        // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 280,
           baseStats: { range: 5, dps: 15, bonus: 2.5, slow: 0.7 },                    // range in cells; dps = beam damage; bonus = extra damage taken (2.5 = +250%), slow = speed removed
-          scale: { dps: { power: 0.15 }, range: { tech: 0.02 }, bonus: { energy: 0.01 }, slow: { speed: 0.001, cap: 0.95 } },
+          scale: { dps: { power: 3.75 }, range: { tech: 0.5 }, bonus: { energy: 0.25 }, slow: { speed: 0.025, cap: 0.95 } },
           text: ["Locks a thin beam on the leading enemy, dealing {dps} damage per second, and keeps it wrapped in a bubble until it dies or leaves the range. The bubble slows it by {slow:%} and makes it take {bonus:%} more damage from every source.", "The extra damage counts as damage dealt by this tower.", "No cooldown · Range {range} cells"],
           info: { "Extra damage": "credited to this tower", Target: "leading enemy without a bubble, held until it dies or leaves range" },
           onDeath({ self }) { self.focusOn = null; self.beam = null; },     // drop whatever it was in the middle of
@@ -2279,7 +2279,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           hue: 28,
           copiesShots: true,                                                 // see world.shot
           baseStats: { range: 1.5, strength: 0.4, echo: 0 },                 // range in cells (1.5 = the 8 surrounding tiles); strength = copy damage & healing as a fraction of the original; echo = chance of a second copy
-          scale: { strength: { power: 0.004, energy: 0.002 }, echo: { speed: 0.004, cap: 1 }, range: { tech: 0.008 } },
+          scale: { strength: { power: 0.1, energy: 0.05 }, echo: { speed: 0.1, cap: 1 }, range: { tech: 0.2 } },
           text: ["Copies the shots of towers in range, firing an orange copy at the same target with {strength:%} of the damage and healing. Other effects are copied in full.", "{echo:%} chance to fire a second copy.", "Copies projectiles and sniper shots, not beams, auras, lightning or spikes · Range {range} cells"],
           step({ dt, self }) { self.age = (self.age ?? 0) + dt; },
           draw(tower, g) {
@@ -2305,7 +2305,7 @@ const { TOWERS, ENEMIES, TAGS } = (() => {
           respawn: 2,                                                       // full waves it stays down after being destroyed (the wave it died in does not count); it comes back the moment the last one ends
           hue: 28,
           baseStats: { range: 3.5, bots: 1, speed: 3, dps: 20, boom: 120, radius: 2, fuse: 5, relaunch: 1.2 },   // range & radius in cells; speed in cells/s; dps = damage per second to everything around a robot; boom = blast when the fuse ends; fuse & relaunch in seconds
-          scale: { boom: { power: 0.9 }, dps: { power: 0.15 }, speed: { speed: 1, mode: "rate" }, range: { tech: 0.02 }, bots: { energy: 0.008, mode: "count" } },
+          scale: { boom: { power: 22.5 }, dps: { power: 3.75 }, speed: { speed: 25, mode: "rate" }, range: { tech: 0.5 }, bots: { energy: 0.2, mode: "count" } },
           text: ["Launches {bots} robots that chase enemies inside the tower's range, dealing {dps} damage per second around themselves.", "When its {fuse:s} fuse runs out a robot explodes for {boom} damage in a {radius}-cell area and is lost; a new one is launched {relaunch:s} later.", "Robot speed {speed} cells/s · Range {range} cells"],
           onDeath({ self }) { self.bots = []; self.cd = 0; },                // the robots vanish by themselves when they see their tower is down
           step({ dt, self, world }) {
@@ -4295,7 +4295,7 @@ function removeSlot(tw, it) {                                      // take a slo
   world.ring(tw.x, tw.y, itemTint(it), 40, 0.4, 3);
 }
 // ---- Tower stats. Boosters give points in four abstract stats; each tower turns them into game values with its own `scale` table:
-//   scale: { <baseStats key>: { <stat>: gain per point } }     (points are first multiplied by STAT_EFFECTIVENESS[stat], every gain then by STAT_STRENGTH)
+//   scale: { <baseStats key>: { <stat>: gain per point } }     (a gain is exactly what one point adds: it is the number the codex shows as the delta)
 // Each entry can also carry, next to its stats: mode and cap (both declared by the tower itself, the engine has no list of stat names).
 //   mode "add" (default): value = base + gain x points.   "haste": value = base / (1 + gain% x points), for times, so they never reach zero.
 //   "rate": value = base x (1 + gain% x points).   "count": like add, rounded down to a whole number.   cap: the value never goes above it.
@@ -4307,8 +4307,6 @@ const STATS = {
   tech:   { name: "Tech",   tint: 55 },
   energy: { name: "Energy", tint: 130 },
 };
-const STAT_EFFECTIVENESS = { power: 10, speed: 10, tech: 10, energy: 10 };   // what one stat point is worth: every point (global pick, booster item) is multiplied by its stat's number before the towers use it
-const STAT_STRENGTH = 2.5;                                   // how much stats matter on every tower: raise or lower this one number
 const noStats = () => ({ power: 0, speed: 0, tech: 0, energy: 0 });
 // A tower's stat points (what the panels show): the run's global picks + its own permanent points + its slotted boosters.
 function rawPoints(tw) {
@@ -4320,14 +4318,12 @@ function rawPoints(tw) {
   }
   return pts;
 }
-// The numbers the towers' scale tables work with: points x STAT_EFFECTIVENESS.
-const effectivePoints = (raw) => Object.fromEntries(Object.keys(STATS).map((k) => [k, (raw[k] ?? 0) * STAT_EFFECTIVENESS[k]]));
-const statPoints = (tw) => effectivePoints(rawPoints(tw));
+const statPoints = (tw) => rawPoints(tw);
 // values = the tower's numbers with these stat points; bonus[key] = [[stat, change from base], ...] for the description.
 function scaledStats(def, pts) {
   const base = def.baseStats, values = { ...base }, bonus = {};
   for (const [key, by] of Object.entries(def.scale ?? {})) {
-    const from = base[key] ?? 0, gains = Object.entries(by).filter(([stat]) => stat in STATS).map(([stat, k]) => [stat, k * STAT_STRENGTH * pts[stat]]);
+    const from = base[key] ?? 0, gains = Object.entries(by).filter(([stat]) => stat in STATS).map(([stat, k]) => [stat, k * pts[stat]]);
     const sum = gains.reduce((a, [, g]) => a + g, 0);
     let to;
     if (by.mode === "haste") to = from / (1 + sum / 100);
@@ -5268,7 +5264,7 @@ function statSpan(stat, text) {
 // perPoint (the codex): there are no stat points to show, so each stat's entry is what ONE point of it adds, marked with a delta: "deals 30 (+7.5\u0394)".
 function towerText(def, pts, perPoint = false) {
   const { values, bonus } = scaledStats(def, pts), box = el("div", "margin-top:6px;line-height:1.45;color:#c9d6f5;");
-  const single = perPoint ? Object.fromEntries(Object.keys(STATS).map((st) => [st, scaledStats(def, effectivePoints({ ...noStats(), [st]: 1 }))])) : null;
+  const single = perPoint ? Object.fromEntries(Object.keys(STATS).map((st) => [st, scaledStats(def, { ...noStats(), [st]: 1 })])) : null;
   for (const line of def.text) {
     const p = el("div", "margin-top:4px;");
     line.split(/(\{\w+(?::[^}]+)?\})/).forEach((part) => {
@@ -5295,7 +5291,7 @@ function towerText(def, pts, perPoint = false) {
 }
 const towerTip = (def, anchor) => ({ anchor, side: "left", key: () => "tower-" + def.id, build() {
   const d = tipNode(def.name, `${costOf(def)}g`, [], def.text ? null : def.desc);
-  if (def.text) d.append(towerText(def, effectivePoints(G.points)));
+  if (def.text) d.append(towerText(def, G.points));
   return d;
 } });
 const itemTip = (it, anchor) => ({ anchor, side: "right", key: () => "item-" + it.id, build: () =>
@@ -5401,7 +5397,7 @@ tl.prepend(menuBtn);
 const main = el("div", "display:flex;gap:8px;flex:1;min-height:0;");
 const stage = el("div", "position:relative;flex:1;min-width:0;min-height:0;overflow:hidden;border-radius:8px;border:1px solid rgba(0,229,255,.45);box-shadow:0 0 22px rgba(0,229,255,.25), inset 0 0 30px rgba(0,229,255,.06);");
 stage.append(canvas, BLOOM.cv);
-ui.overlay = el("div", "position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:rgba(3,4,9,.8);border-radius:8px;");
+ui.overlay = el("div", "position:absolute;z-index:20;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:rgba(3,4,9,.8);border-radius:8px;");
 const goText = el("div", "font-size:34px;font-weight:800;color:#ff3b6b;text-shadow:0 0 18px #ff3b6b;letter-spacing:.08em;text-align:center;", "NEXUS DESTROYED");
 ui.goSub = el("div", "color:#9fb0d8;");
 const restart = el("button", "font-size:15px;padding:9px 22px;font-weight:700;", "Restart", "nb"); restart.onclick = () => { clearSave(); newGame(); };
@@ -5473,13 +5469,13 @@ ui.sell.onclick = () => {
   if (t.slots.length) { for (const it of t.slots) G.items.push({ ...it, id: ++itemId }); itemVer++; }   // slotted items come back
   G.selected = null;
 };
-ui.selPanel = el("div", "position:absolute;left:10px;bottom:10px;max-width:min(340px,70%);max-height:calc(100% - 20px);flex-direction:column;align-items:flex-start;box-sizing:border-box;display:none;", "", "panel");
+ui.selPanel = el("div", "position:absolute;z-index:8;left:10px;bottom:10px;max-width:min(340px,70%);max-height:calc(100% - 20px);flex-direction:column;align-items:flex-start;box-sizing:border-box;display:none;", "", "panel");
 ui.selPanel.append(el("div", "", "Selected tower", "head"), ui.sel);
 ui.towerHover = el("div", "color:#c9d6f5;");
-ui.towerPanel = el("div", "position:absolute;left:10px;top:10px;max-width:min(340px,70%);display:none;pointer-events:none;", "", "panel");
+ui.towerPanel = el("div", "position:absolute;left:10px;top:10px;max-width:min(340px,70%);display:none;pointer-events:none;z-index:8;", "", "panel");
 ui.towerPanel.append(ui.towerHover);
 ui.hover = el("div", "color:#c9d6f5;");
-ui.hoverPanel = el("div", "position:absolute;left:10px;top:10px;max-width:min(340px,70%);display:none;pointer-events:none;", "", "panel");
+ui.hoverPanel = el("div", "position:absolute;left:10px;top:10px;max-width:min(340px,70%);display:none;pointer-events:none;z-index:8;", "", "panel");
 ui.hoverPanel.append(el("div", "", "Enemy under cursor", "head"), ui.hover);
 stage.append(ui.selPanel, ui.hoverPanel, ui.towerPanel, ui.radial, ui.overlay);
 
@@ -5626,7 +5622,7 @@ function updateUI() {
   const gold = Math.floor(world.gold);
   for (const [k, c] of Object.entries(ui.statChips)) {                  // the global stat values
     const v = G.points[k];
-    if (v !== c.last) { c.val.textContent = num(v); c.box.title = `${STATS[k].name}: ${num(v)} point${v === 1 ? "" : "s"}, worth +${num(v * STAT_EFFECTIVENESS[k])} on every tower`; if (v > c.last) popEl(c.box); c.last = v; }
+    if (v !== c.last) { c.val.textContent = num(v); c.box.title = `${STATS[k].name}: ${num(v)} point${v === 1 ? "" : "s"} on every tower`; if (v > c.last) popEl(c.box); c.last = v; }
   }
   ui.gold.textContent = `◆ ${gold}`;
   if (gold > lastGold) popEl(ui.gold);
@@ -5741,18 +5737,21 @@ function updateUI() {
   if (mouse.in) for (const e of world.enemies) {
     if (Math.hypot(e.x - mouse.x, e.y - mouse.y) < 16) hov = e;
   }
-  if (hov) {
+  const selT = t && !G.moving && desktopUI() ? t : null;               // desktop: a selected tower pins the details panel; other hovers don't replace it
+  if (hov && !selT) {
     const tags = Object.values(hov.tags).map((tg) => `${tg.type} ×${tg.amount.toFixed(1)}`);
     ui.hover.textContent = `${hov.def.name} · ${colorName(hov.hue)} · HP ${Math.ceil(hov.hp)}/${hov.maxHp} · tags: ${tags.length ? tags.join(", ") : "none"}`;
     ui.hoverPanel.style.display = "block";
   } else ui.hoverPanel.style.display = "none";
-  const hovT = !hov && !G.moving && desktopUI() && mouse.in ? world.towers.find((tw) => tw.col === Math.floor(mouse.x / CELL) && tw.row === Math.floor(mouse.y / CELL)) : null;
-  if (hovT) {                                                          // desktop: a tower's details show on hover only
+  const hovT = selT || (!hov && !G.moving && desktopUI() && mouse.in ? world.towers.find((tw) => tw.col === Math.floor(mouse.x / CELL) && tw.row === Math.floor(mouse.y / CELL)) : null);
+  if (hovT) {                                                          // desktop: the selected tower's details stay up; otherwise the hovered tower's
     towerDetails(ui.towerHover, hovT, true);
     const ps = ui.towerPanel.style; ps.display = "block"; ps.left = "10px"; ps.right = "auto";
     const box = ui.towerPanel.getBoundingClientRect(), cv = canvas.getBoundingClientRect(), size = CELL * view.s;
-    const tx = cv.left + view.ox - view.x + hovT.col * size, ty = cv.top + view.oy - view.y + hovT.row * size;
-    if (tx < box.right && tx + size > box.left && ty < box.bottom && ty + size > box.top) { ps.left = "auto"; ps.right = "10px"; }   // never cover the hovered tower
+    const ccx = cv.left + view.ox - view.x + hovT.col * size + size / 2, ccy = cv.top + view.oy - view.y + hovT.row * size + size / 2;
+    const half = selT ? size * 1.5 + 10 : size / 2;                    // selected: keep clear of the whole ring of buttons, not just the tower
+    const tx = ccx - half, ty = ccy - half, ext = half * 2;
+    if (tx < box.right && tx + ext > box.left && ty < box.bottom && ty + ext > box.top) { ps.left = "auto"; ps.right = "10px"; }   // never cover the hovered tower
   }
   else ui.towerPanel.style.display = "none";
 
