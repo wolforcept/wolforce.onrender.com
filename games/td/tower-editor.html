@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tower Icon Editor</title>
+<style>
+:root{--bg:#04050b;--pn:#080b1a;--ln:#1b2c5a;--tx:#c9d6f5;--mu:#7f8fb5;--ac:#00e5ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:13px system-ui,sans-serif;display:grid;grid-template-columns:240px minmax(500px,1fr) 380px;gap:10px;padding:10px;height:100vh}
+.col{background:var(--pn);border:1px solid var(--ln);border-radius:10px;padding:12px;overflow:auto;min-height:0}
+h3{margin:14px 0 8px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--mu)}h3:first-child{margin-top:0}
+button,select,input,textarea{font:inherit;color:var(--tx);background:#0d1328;border:1px solid var(--ln);border-radius:6px;padding:4px 7px}
+button{cursor:pointer}button:hover{border-color:var(--ac)}
+input[type=number]{width:60px}input[type=color]{padding:0;width:32px;height:26px}input[type=checkbox]{width:auto}
+.adds{display:flex;flex-wrap:wrap;gap:5px}
+.li{display:flex;align-items:center;gap:3px;padding:3px;border:1px solid transparent;border-radius:7px;margin-bottom:3px}
+.li.on{border-color:var(--ac);background:rgba(0,229,255,.08)}
+.li .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;padding:3px}
+.li button{padding:1px 6px}
+.row{display:flex;align-items:center;gap:6px;margin:5px 0}.row>span{width:78px;color:var(--mu);flex:none}
+.bar{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0;align-items:center}.bar label{display:flex;align-items:center;gap:5px}
+#cv{display:block;width:480px;height:480px;border:1px solid var(--ln);border-radius:8px;cursor:crosshair;touch-action:none}
+.sm{display:flex;gap:14px;align-items:flex-end}.sm canvas{background:#0a0f20;border:1px solid var(--ln);border-radius:8px}
+#code{width:100%;height:340px;font:12px/1.45 ui-monospace,Consolas,monospace;resize:vertical;white-space:pre;tab-size:4}
+#err{color:#ff3b6b;min-height:16px;font-size:12px;margin-top:4px}#msg{color:var(--mu);font-size:12px;margin-top:6px}
+</style></head><body>
+<div class="col">
+  <h3>Add shape</h3>
+  <div class="adds" id="adds"></div>
+  <h3>Layers (top = front)</h3>
+  <div id="list"></div>
+</div>
+<div class="col">
+  <h3>Preview (40 x 40 units, 1 square = 1 unit)</h3>
+  <canvas id="cv" width="480" height="480"></canvas>
+  <div class="bar">
+    <label>hue <input id="hue" type="range" min="0" max="360" value="130"><b id="hv">130</b></label>
+    <label><input id="white" type="checkbox"> white</label>
+    <label>aim <input id="aim" type="range" min="-180" max="180" value="0"><b id="av">0</b>&deg;</label>
+    <label><input id="flash" type="checkbox"> firing flash</label>
+    <label><input id="play" type="checkbox" checked> animate</label>
+    <label><input id="core" type="checkbox" checked> HP core</label>
+    <label><input id="snap" type="checkbox" checked> snap 0.5</label>
+  </div>
+  <h3>Real sizes</h3>
+  <div class="sm"><canvas id="s1" width="80" height="80" style="width:40px;height:40px"></canvas><canvas id="s2" width="112" height="112" style="width:56px;height:56px"></canvas></div>
+  <p style="color:var(--mu);font-size:12px">Drag a shape on the canvas to move it. Arrow keys nudge (shift = bigger), Delete removes. Work is saved in this browser.</p>
+</div>
+<div class="col">
+  <h3>Selected layer</h3>
+  <div id="props"></div>
+  <h3>Code (the draw method for the game)</h3>
+  <textarea id="code" spellcheck="false"></textarea>
+  <div class="adds" style="margin-top:6px">
+    <button id="copy">Copy code</button>
+    <button id="loadc" title="Reads the // LAYERS line in the code box">Load layers from code</button>
+    <button id="rebuild">Rebuild code from layers</button>
+  </div>
+  <div id="msg"></div><div id="err"></div>
+</div>
+<script>
+const $=s=>document.querySelector(s),el=(t,c,h)=>{const e=document.createElement(t);if(c)e.className=c;if(h!=null)e.textContent=h;return e};
+// helpers with the same shape as the game's, so code pasted from the game runs here too
+const hsl=(h,a=1,l=62)=>h==null?`rgba(255,255,255,${a})`:`hsla(${h}, 100%, ${l}%, ${a})`;
+const glow=(g,c,b)=>{g.shadowColor=c;g.shadowBlur=b*(g.dpr||1)};
+const bodyPath=(g,s,r)=>{g.beginPath();if(s==='square')return g.rect(-r,-r,r*2,r*2);const n={diamond:4,pentagon:5,hexagon:6}[s];if(!n)return g.arc(0,0,r,0,Math.PI*2);
+  const o=s==='hexagon'?Math.PI/6:-Math.PI/2;for(let i=0;i<n;i++){const a=o+i*Math.PI*2/n;g.lineTo(Math.cos(a)*r,Math.sin(a)*r)}g.closePath()};
+const drawCore=(g,hue)=>{const c=hue==null?'#ddd':`hsl(${hue},100%,74%)`;g.save();g.shadowBlur=0;g.fillStyle='#04050c';g.beginPath();g.arc(0,0,6.9,0,7);g.fill();g.fillStyle=c;g.beginPath();g.arc(0,0,5.5,0,7);g.fill();g.restore()};
+
+const TYPES={rect:{w:12,h:6},circle:{r:6},poly:{n:5,r:10},tri:{w:10,h:8}};
+const FIELDS={rect:[['w','width',.5],['h','height',.5]],circle:[['r','radius',.5]],poly:[['n','sides',1],['r','radius',.5]],tri:[['w','length',.5],['h','width',.5]]};
+let L=[],sel=0,custom=false,nid=1,fn=null,drag=null;
+const T={hue:130,white:false,aim:0,flash:false,play:true,core:true,snap:true,age:0};
+const mk=(type,o)=>({id:nid++,name:type,type,x:0,y:0,rot:0,fm:'hue',fl:62,fc:'#ffffff',sm:'none',sl:85,sc:'#ffffff',lw:2,glow:0,gl:false,a:1,aim:false,vis:true,rep:1,...TYPES[type],...o});
+const fix=o=>{const l={...mk(o.type),...o};if(o.gl===undefined)l.gl=(+o.glow||0)>0;return l};   // layers saved before the flag existed: glowing when they had a glow strength
+const reps=l=>Math.max(1,Math.round(l.rep||1));   // how many copies are spread around the tower centre
+
+// ---- code generation: layers -> the game's draw(tower, g) ----
+const q=v=>+(+v).toFixed(2);
+const ce=(m,l,c)=>m==='hue'?`hsl(tower.hue, 1, ${q(l)})`:JSON.stringify(c);
+const pathCode=l=>l.type==='rect'?`g.beginPath(); g.rect(${q(-l.w/2)}, ${q(-l.h/2)}, ${q(l.w)}, ${q(l.h)});`
+  :l.type==='circle'?`g.beginPath(); g.arc(0, 0, ${q(l.r)}, 0, Math.PI * 2);`
+  :l.type==='poly'?`poly(${l.n}, ${q(l.r)});`
+  :`g.beginPath(); g.moveTo(${q(l.w/2)}, 0); g.lineTo(${q(-l.w/2)}, ${q(-l.h/2)}); g.lineTo(${q(-l.w/2)}, ${q(l.h/2)}); g.closePath();`;
+function gen(){
+  let s=`draw(tower, g) {\n    const aim = tower.aim ?? 0;\n    const poly = (n, r) => { g.beginPath(); for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (i * Math.PI * 2) / n; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.closePath(); };\n`;
+  for(const l of L){
+    if(!l.vis)continue;
+    const fill=l.fm!=='none',st=l.sm!=='none',gc=st?ce(l.sm,l.sl,l.sc):fill?ce(l.fm,l.fl,l.fc):'hsl(tower.hue)';
+    const n=reps(l),rp=n>1,ind=rp?'    ':'',rr=l.rot?`g.rotate((${q(l.rot)} * Math.PI) / 180);`:'';
+    s+=`    // ${l.name}${rp?` (x${n})`:''}\n${rp?`    for (let i = 0; i < ${n}; i++) {\n`:''}${ind}    g.save();${rp?` g.rotate((i * Math.PI * 2) / ${n});`:''}${l.aim?' g.rotate(aim);':''} g.translate(${q(l.x)}, ${q(l.y)});${rr?' '+rr:''}${l.a<1?` g.globalAlpha = ${q(l.a)};`:''}\n${ind}    ${l.gl&&l.glow>0?`glow(g, ${gc}, ${l.glow});`:'g.shadowBlur = 0;'} ${pathCode(l)}\n`;
+    if(fill)s+=`${ind}    g.fillStyle = ${ce(l.fm,l.fl,l.fc)}; g.fill();\n`;
+    if(st)s+=`${ind}    g.strokeStyle = ${ce(l.sm,l.sl,l.sc)}; g.lineWidth = ${q(l.lw)}; g.stroke();\n`;
+    s+=`${ind}    g.restore();\n${rp?'    }\n':''}`;
+  }
+  return s+`    // LAYERS ${JSON.stringify(L)}\n}`;
+}
+function compile(){
+  try{fn=new Function('hsl','glow','bodyPath','drawCore','return ({'+$('#code').value+'})')(hsl,glow,bodyPath,drawCore).draw;$('#err').textContent=''}
+  catch(e){$('#err').textContent=e.message}
+}
+const msg=t=>$('#msg').textContent=t;
+function sync(){if(!custom)$('#code').value=gen();compile();renderList();try{localStorage.setItem('towerEditor',JSON.stringify(L))}catch(e){}}
+const edit=()=>{custom=false;sync()};
+const all=()=>{edit();renderProps()};
+
+// ---- layer list ----
+const add=(type,o)=>{L.push(mk(type,o));sel=L.length-1;all()};
+const dup=i=>{L.splice(i+1,0,{...L[i],id:nid++,name:L[i].name+' copy',x:L[i].x+1,y:L[i].y+1});sel=i+1;all()};
+const del=i=>{L.splice(i,1);sel=Math.max(0,Math.min(sel,L.length-1));all()};
+const mv=(i,d)=>{const j=i+d;if(j<0||j>=L.length)return;[L[i],L[j]]=[L[j],L[i]];sel=j;all()};
+for(const [t,ty,o] of [['Rectangle','rect'],['Circle','circle'],['Spike','tri'],['Pentagon','poly',{n:5,name:'pentagon'}],['Hexagon','poly',{n:6,name:'hexagon'}],['Polygon','poly',{n:7,name:'polygon'}]]){
+  const b=el('button','',t);b.onclick=()=>add(ty,o);$('#adds').append(b);
+}
+function renderList(){
+  const box=$('#list');box.innerHTML='';
+  for(let i=L.length-1;i>=0;i--){
+    const l=L[i],r=el('div','li'+(i===sel?' on':'')),b=(t,f,ti)=>{const x=el('button','',t);x.title=ti;x.onclick=f;return x};
+    const nm=el('span','nm',l.name);nm.onclick=()=>{sel=i;renderList();renderProps()};
+    r.append(b(l.vis?'\u25CF':'\u25CB',()=>{l.vis=!l.vis;edit()},'show / hide'),nm,b('\u25B2',()=>mv(i,1),'bring forward'),b('\u25BC',()=>mv(i,-1),'send back'),b('\u29C9',()=>dup(i),'duplicate'),b('\u2715',()=>del(i),'delete'));
+    box.append(r);
+  }
+}
+
+// ---- changing a layer's shape: every param is kept; only size fields the new shape lacks get filled in ----
+const SHAPES=[['rect','Rectangle'],['circle','Circle'],['poly','Polygon'],['tri','Spike']];
+function setType(l,t){
+  if(l.type===t)return;
+  const d={...TYPES[t]};
+  if((t==='circle'||t==='poly')&&l.r==null)d.r=q(Math.max(l.w||0,l.h||0)/2)||d.r;     // from a rectangle / spike: half its longest side
+  if((t==='rect'||t==='tri')&&l.w==null&&l.r!=null)d.w=d.h=q(l.r*2);                    // from a circle / polygon: its diameter
+  for(const k of Object.keys(d))if(l[k]!=null)d[k]=l[k];                                // anything the layer already has wins (w and h are shared by rect and spike, r by circle and polygon)
+  if(l.name===l.type)l.name=t;                                                          // a name still equal to the old shape follows it
+  Object.assign(l,d,{type:t});
+}
+// ---- properties ----
+function renderProps(){
+  const p=$('#props');p.innerHTML='';const l=L[sel];
+  if(!l){p.textContent='No layer selected.';return}
+  const row=(lab,...n)=>{const r=el('label','row');r.append(el('span','',lab),...n);p.append(r)};
+  const num=(k,step)=>{const i=el('input');i.type='number';i.step=step;i.value=l[k];i.oninput=()=>{l[k]=+i.value;edit()};return i};
+  const col=k=>{const i=el('input');i.type='color';i.value=l[k];i.oninput=()=>{l[k]=i.value;edit()};return i};
+  const mode=k=>{const s=el('select');for(const [v,t] of [['none','none'],['hue','tower colour'],['fixed','custom']])s.add(new Option(t,v));s.value=l[k];s.onchange=()=>{l[k]=s.value;edit()};return s};
+  const name=el('input');name.value=l.name;name.oninput=()=>{l.name=name.value.replace(/[\r\n]/g,' ');edit()};row('name',name);
+  const shp=el('select');for(const [v,t] of SHAPES)shp.add(new Option(t,v));shp.value=l.type;shp.onchange=()=>{setType(l,shp.value);all()};row('shape',shp);
+  const hdr=[['x','x',.5],['y','y',.5],['rot','rotation \u00B0',5],...FIELDS[l.type]];
+  for(const [k,lab,st] of hdr)row(lab,num(k,st));
+  const rpi=el('input');rpi.type='number';rpi.min=1;rpi.max=64;rpi.step=1;rpi.value=reps(l);rpi.oninput=()=>{l.rep=Math.max(1,Math.min(64,Math.round(+rpi.value)||1));edit()};row('repeat \u00D7',rpi);
+  row('fill',mode('fm'),num('fl',1),col('fc'));
+  row('outline',mode('sm'),num('sl',1),col('sc'));
+  row('line width',num('lw',.5));
+  const glk=el('input');glk.type='checkbox';glk.checked=!!l.gl;glk.onchange=()=>{l.gl=glk.checked;if(l.gl&&!(l.glow>0))l.glow=14;all()};row('glowing',glk,num('glow',1));
+  row('opacity',num('a',.05));
+  const ck=el('input');ck.type='checkbox';ck.checked=l.aim;ck.onchange=()=>{l.aim=ck.checked;edit()};row('orbits with aim',ck);
+  p.append(el('div','',''));p.lastChild.style.cssText='color:#7f8fb5;font-size:11.5px';p.lastChild.textContent='Colour fields: the number is lightness (0-100) used with the tower colour; the swatch is used for "custom".';
+}
+
+// ---- canvas ----
+const cv=$('#cv'),cg=cv.getContext('2d'),S=12,C=240;
+const tower=()=>({hue:T.white?null:T.hue,aim:T.aim*Math.PI/180,age:T.age,flash:T.flash?0.2:0,cd:0,range:0});
+function lpath(g,l,tw,k=0){
+  if(k)g.rotate(k*Math.PI*2/reps(l));if(l.aim)g.rotate(tw.aim);g.translate(l.x,l.y);g.rotate(l.rot*Math.PI/180);g.beginPath();
+  if(l.type==='rect')g.rect(-l.w/2,-l.h/2,l.w,l.h);
+  else if(l.type==='circle')g.arc(0,0,l.r,0,Math.PI*2);
+  else if(l.type==='poly')for(let i=0;i<l.n;i++){const a=-Math.PI/2+i*Math.PI*2/l.n;g.lineTo(Math.cos(a)*l.r,Math.sin(a)*l.r)}
+  else{g.moveTo(l.w/2,0);g.lineTo(-l.w/2,-l.h/2);g.lineTo(-l.w/2,l.h/2)}
+  g.closePath();
+}
+function run(g,tw){try{fn&&fn(tw,g);if(T.core)drawCore(g,tw.hue)}catch(e){$('#err').textContent=e.message}}
+function frame(t){
+  if(T.play)T.age=t/1000;
+  const tw=tower();
+  cg.setTransform(1,0,0,1,0,0);cg.clearRect(0,0,480,480);cg.fillStyle='#070a16';cg.fillRect(0,0,480,480);
+  for(let i=-20;i<=20;i++){cg.strokeStyle=i===0?'rgba(0,229,255,.35)':i%5===0?'rgba(255,255,255,.12)':'rgba(255,255,255,.04)';cg.beginPath();cg.moveTo(C+i*S,0);cg.lineTo(C+i*S,480);cg.moveTo(0,C+i*S);cg.lineTo(480,C+i*S);cg.stroke()}
+  cg.setTransform(S,0,0,S,C,C);cg.dpr=S*.25;cg.shadowBlur=0;
+  cg.save();run(cg,tw);cg.restore();
+  const l=L[sel];
+  if(l&&!custom)for(let k=0;k<reps(l);k++){cg.save();lpath(cg,l,tw,k);cg.globalAlpha=k?.45:1;cg.shadowBlur=0;cg.strokeStyle='#00e5ff';cg.lineWidth=.14;cg.setLineDash([.5,.4]);cg.stroke();cg.restore()}
+  for(const [id,size] of [['s1',40],['s2',56]]){
+    const g=$('#'+id).getContext('2d'),k=size*2/40;
+    g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,size*2,size*2);g.setTransform(k,0,0,k,size,size);g.dpr=.5;g.save();run(g,tw);g.restore();
+  }
+  requestAnimationFrame(frame);
+}
+const loc=(px,py,l,k=0)=>{let u=(px-C)/S,v=(py-C)/S;const a=-((l.aim?T.aim*Math.PI/180:0)+k*Math.PI*2/reps(l));if(a){const c=Math.cos(a),s=Math.sin(a);[u,v]=[u*c-v*s,u*s+v*c]}return[u,v]};
+const snap=v=>T.snap?Math.round(v*2)/2:+v.toFixed(2);
+const pt=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*480/r.width,(e.clientY-r.top)*480/r.height]};
+cv.onpointerdown=e=>{
+  if(custom)return;const [px,py]=pt(e),tw=tower();
+  for(let i=L.length-1;i>=0;i--){
+    const l=L[i];if(!l.vis)continue;
+    let hk=-1;
+    for(let k=0;k<reps(l)&&hk<0;k++){cg.save();cg.setTransform(S,0,0,S,C,C);lpath(cg,l,tw,k);cg.lineWidth=.8;if(cg.isPointInPath(px,py)||cg.isPointInStroke(px,py))hk=k;cg.restore()}
+    if(hk>=0){sel=i;{const [u,v]=loc(px,py,l,hk);drag={dx:l.x-u,dy:l.y-v,k:hk}};cv.setPointerCapture(e.pointerId);renderList();renderProps();break}
+  }
+};
+cv.onpointermove=e=>{if(!drag)return;const [px,py]=pt(e),l=L[sel];const [u,v]=loc(px,py,l,drag.k);l.x=snap(u+drag.dx);l.y=snap(v+drag.dy);edit();renderProps()};
+cv.onpointerup=()=>drag=null;
+document.onkeydown=e=>{
+  if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||!L[sel])return;
+  const l=L[sel],d=e.shiftKey?2:.5,m={ArrowLeft:['x',-d],ArrowRight:['x',d],ArrowUp:['y',-d],ArrowDown:['y',d]}[e.key];
+  if(m){l[m[0]]+=m[1];edit();renderProps();e.preventDefault()}else if(e.key==='Delete')del(sel);
+};
+for(const id of ['hue','white','aim','flash','play','core','snap'])$('#'+id).oninput=e=>{const x=e.target;T[id]=x.type==='checkbox'?x.checked:+x.value;$('#hv').textContent=T.hue;$('#av').textContent=T.aim};
+
+// ---- code box ----
+$('#code').oninput=()=>{custom=true;compile();renderList();msg('Custom code: the preview runs your code. Layer edits will replace it; "Load layers from code" reads the // LAYERS line.')};
+$('#copy').onclick=()=>{const c=$('#code');c.select();try{navigator.clipboard.writeText(c.value)}catch(e){document.execCommand('copy')}msg('Copied.')};
+$('#rebuild').onclick=()=>{edit();msg('Code rebuilt from the layers.')};
+$('#loadc').onclick=()=>{
+  const m=/\/\/ LAYERS (\[.*\])/.exec($('#code').value);
+  if(!m)return msg('No "// LAYERS" line in the code box, so there are no layers to load.');
+  try{L=JSON.parse(m[1]).map(fix);nid=Math.max(0,...L.map(l=>l.id))+1;sel=0;all();msg('Layers loaded.')}catch(e){msg('Could not read the LAYERS line: '+e.message)}
+};
+
+// ---- start ----
+try{const s=JSON.parse(localStorage.getItem('towerEditor')||'null');if(s&&s.length){L=s.map(fix);nid=Math.max(0,...L.map(l=>l.id))+1}}catch(e){}
+if(!L.length)L=[mk('poly',{name:'body',n:6,r:19,fm:'fixed',fc:'#04050c',sm:'hue',sl:62,lw:2,glow:14})];
+renderProps();sync();requestAnimationFrame(frame);
+</script></body></html>
